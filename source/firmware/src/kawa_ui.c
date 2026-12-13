@@ -745,11 +745,11 @@ static void draw_fx_curve(int32_t x0, int32_t y0, int32_t w, int32_t h, const in
 }
 
 /* the SOUND page's pages: the FM track has its operators too */
-static uint32_t sp_n(uint32_t t) { return ENG(t) == E_FM ? 8u : ENG(t) == E_SAMPLE ? 7u : 6u; }
+static uint32_t sp_n(uint32_t t) { return ENG(t) == E_FM ? 8u : IS_SMP(ENG(t)) ? 7u : 6u; }
 static uint32_t sp_at(uint32_t t, uint32_t i)
 {
     if (ENG(t) == E_FM) return SP_LIST_FM[i % 8u];
-    if (ENG(t) == E_SAMPLE) return SP_LIST_SMP[i % 7u];
+    if (IS_SMP(ENG(t))) return SP_LIST_SMP[i % 7u];
     return SP_LIST[i % 6u];
 }
 /* EDIT goes round SOUND, SOUND 2, (OPERATOR, OP ENVELOPE | SAMPLE EDIT), EFFECT, TABLE; LFO has its own two: LFO, MODULATION.
@@ -843,7 +843,7 @@ static void draw_smp(uint32_t t, uint16_t col, int edit)
 {
     const int8_t *p = prj.snd[t].p;
     const sedit_t *se = &prj.sed[t];
-    uint32_t src = (uint32_t)clampi(p[P_SRC], 0, BRK_N + NUSR - 1), x, playing = 999, i, k = 0, slices = p[P_SMODE] == 0;
+    uint32_t src = (uint32_t)clampi(p[P_SRC], 0, BRK_N + NUSR - 1), x, playing = 999, i, k = 0, slices = note_mode(t) == NM_SLICE;
     const smpv_t *v = smp[t][0].on ? &smp[t][0] : smp[t][1].on ? &smp[t][1] : 0;
     const uint8_t *d;
     uint32_t len = 1, rate;
@@ -1044,7 +1044,7 @@ static void draw_table(uint32_t t, uint16_t col)
 static void draw_sound(void)
 {
     uint32_t t = trk(), e = ENG(t), i, sp = sp_at(t, snd_page), first = SP_FIRST[sp];
-    if (sp == SP_SMP && prj.snd[t].p[P_SMODE] && se_cur > 1u)
+    if (sp == SP_SMP && note_mode(t) != NM_SLICE && se_cur > 1u)
         se_cur = 1;                             /* (notes: no slices to move) */
     const int8_t *p = prj.snd[t].p;
     uint16_t col = TRK_COL[t];
@@ -1071,15 +1071,15 @@ static void draw_sound(void)
     if (g_vis(40, 102)) {
         g_rect(0, 40, 240, 104, C_BG);           /* (to the cards at 144: no row left unpainted) */
         if (sp == SP_SON1) {                    /* the engines: the factory sound's (PRESETS), or ARP + PRESETS (FM: one track only) */
-            static const char *const E3[LANG_N][E_N] = {{"CAR", "OND", "BRU", "FM", "KIT", "SMP"},
-                                                         {"PUL", "WAV", "NOI", "FM", "KIT", "SMP"},
-                                                         {"PUL", "OND", "RUI", "FM", "KIT", "SMP"}};
+            static const char *const E3[LANG_N][E_N] = {{"CAR", "OND", "BRU", "FM", "KIT", "SMP", "ECH"},
+                                                         {"PUL", "WAV", "NOI", "FM", "KIT", "SMP", "SPL"},
+                                                         {"PUL", "OND", "RUI", "FM", "KIT", "SMP", "SPL"}};
             for (i = 0; i < E_N; i++) {
-                int32_t x = 4 + (int32_t)i * 39;
+                int32_t x = 4 + (int32_t)i * 34;
                 int on = i == e, off = i == E_FM && !fm_free(t);
-                g_rrect(x, 41, 37, 14, on ? col : C_BG2);
-                g_icon(x + 3, 44, ENGINE_ICON[i], on ? C_INK : off ? C_RULE : col, 1);
-                g_text(x + 13, 41, E3[lang][i], on ? C_INK : off ? C_RULE : C_TXT, T_CROP | (on ? T_BOLD : 0));
+                g_rrect(x, 41, 32, 14, on ? col : C_BG2);
+                g_icon(x + 2, 44, ENGINE_ICON[i], on ? C_INK : off ? C_RULE : col, 1);
+                g_text(x + 11, 41, E3[lang][i], on ? C_INK : off ? C_RULE : C_TXT, T_CROP | (on ? T_BOLD : 0));
             }
         } else {                                /* the page's name, and where it is among them: EDIT goes round */
             uint8_t gl[8];
@@ -2544,7 +2544,7 @@ static void smp_edit_turn(uint32_t t, uint32_t i, int32_t d)   /* SAMPLE EDIT: K
         }
         sed_fix(se);
         if (!sq_play) {                         /* hear it: the slice moved, or the sound from its start */
-            uint32_t n = prj.snd[t].p[P_SMODE] ? 60u : se_cur >= 2u ? se_cur : se_cur == 1u ? 16u : 1u;
+            uint32_t n = note_mode(t) != NM_SLICE ? 60u : se_cur >= 2u ? se_cur : se_cur == 1u ? 16u : 1u;
             try_note(t, n, 12, 0, 0);
         }
     } else if (i == 2u)
@@ -3360,7 +3360,7 @@ static void ui_input(void)
             uint32_t t = trk(), sp = sp_at(t, snd_page);
             if (sp == SP_OP || sp == SP_OPENV) fm_op = (uint8_t)clampi(fm_op + d, 1, 6);
             else if (sp == SP_TABLE) tb_cur = (uint8_t)clampi(tb_cur + d, 0, NTSTEP);
-            else if (sp == SP_SMP) se_cur = (uint8_t)clampi(se_cur + d, 0, prj.snd[t].p[P_SMODE] ? 1 : 16);
+            else if (sp == SP_SMP) se_cur = (uint8_t)clampi(se_cur + d, 0, note_mode(t) != NM_SLICE ? 1 : 16);
             else if (sp == SP_SON1) preset_turn(d);
         } else if (page == PG_SONG) {
             if (song_cur < prj.song_len) {

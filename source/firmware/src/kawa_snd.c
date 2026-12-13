@@ -279,7 +279,7 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     b = se->end >= 65535u ? len : sed_at(se->end, len);
     if (a + 64u > b)
         a = b > 64u ? b - 64u : 0u;
-    if (p[P_SMODE] == 0) {                      /* slices: 16 across it, or where the edit put them */
+    if (note_mode(t) == NM_SLICE) {                      /* slices: 16 across it, or where the edit put them */
         uint32_t sl = note & 15u, w;
         if (se->manual) {
             s0 = sed_at(se->sl[sl], len);
@@ -455,7 +455,7 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
         if (nm == NM_SLICE && cell_idx(note) >= 16u) smp_extra = 12;
         smp_on(t, nm == NM_SLICE ? cell_idx(note) & 15u : note, k);
     }
-    if (e == E_SAMPLE && nm == NM_NOTE)
+    if (IS_SMP(e) && nm == NM_NOTE)
         smp_on(t, note, k);
     v->note = (uint8_t)note;
     if (!(v->glide && v->stage) || v->stage == 4u) {
@@ -534,7 +534,7 @@ static void tb_apply(uint32_t t, int hit)
         v->vol = (uint8_t)(s->vol & 15u);
         v->volq = (int32_t)v->vol << 16;
     }
-    if (e == E_SAMPLE) {                        /* (the other engines take the pitch in track_chunk) */
+    if (IS_SMP(e)) {                        /* (the other engines take the pitch in track_chunk) */
         smpv_t *sv = &smp[t][smp_next[t] ^ 1u];
         if (sv->on) smp_retune(sv, v->tb_tr);
     }
@@ -552,7 +552,7 @@ static void tb_apply(uint32_t t, int hit)
     case TB_SHAPE: v->shape = (uint8_t)clampi(fv, 0, 7); break;
     case TB_CRUSH:
         v->crush = (uint8_t)clampi(fv, 0, 7);
-        if (e == E_SAMPLE) smp[t][smp_next[t] ^ 1u].crush = v->crush;
+        if (IS_SMP(e)) smp[t][smp_next[t] ^ 1u].crush = v->crush;
         if (e == E_KIT) drum[t][drum_next[t] ^ 1u].crush = v->crush;
         break;
     case TB_VSL: v->tb_vsl = (int8_t)clampi(fv, -15, 15); break;
@@ -627,7 +627,7 @@ static void track_chunk(uint32_t t, int32_t *out)
     const int8_t *p = prj.snd[t].p;
     uint32_t e = prj.snd[t].engine, i, dest = (uint32_t)p[P_LFOD];
     int32_t raw[CHUNK], pit, gain, tgt, da, amp, fxa = p[P_FXA];
-    int32_t ton = TON_A[clampi(e == E_KIT ? p[P_KTON] : e == E_SAMPLE ? p[P_STON] : p[P_TON], 0, 15)];
+    int32_t ton = TON_A[clampi(e == E_KIT ? p[P_KTON] : IS_SMP(e) ? p[P_STON] : p[P_TON], 0, 15)];
     int active = v->stage != 0 || v->amp != 0;
     lfo_chunk(v, p);
     switch (v->stage) {                         /* ADSR, once a chunk */

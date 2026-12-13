@@ -12,12 +12,13 @@ static const char *const LANG_CODE[LANG_N] = {"FR", "EN", "ES"};
 /* ---- engines: each of the eight tracks plays one, picked with its sound (SOUND, PRESETS) */
 #define NUSR 4u                                /* the user's sample slots (kawa_core.c) */
 #define NTRK 6u                                /* six tracks: the FM-1's audio interrupt keeps a wide margin */
-enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_N };
+enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_SAMPLER, E_N };
+#define IS_SMP(e) ((e) == E_SAMPLE || (e) == E_SAMPLER)   /* both sample engines (E_SAMPLER: notes only) */
 static const char *const ENGINE_NAMES[LANG_N][E_N] = {{"CARRE", "ONDE", "BRUIT", "FM", "KIT", "SAMPLE"},
                                                       {"PULSE", "WAVE", "NOISE", "FM", "KIT", "SAMPLE"},
                                                       {"PULSO", "ONDA", "RUIDO", "FM", "KIT", "SAMPLE"}};
 #define ENGINE_NAME ENGINE_NAMES[lang]
-static const uint8_t ENGINE_ICON[E_N] = {ICO_PULSE, ICO_WAVE, ICO_NOISE, ICO_FM, ICO_KIT, ICO_SAMPLE};
+static const uint8_t ENGINE_ICON[E_N] = {ICO_PULSE, ICO_WAVE, ICO_NOISE, ICO_FM, ICO_KIT, ICO_SAMPLE, ICO_SAMPLE};
 
 /* ---- themes (OPTIONS, KNOB 1): the screen's colours. KAWA is the look of 0.1 */
 typedef struct {
@@ -158,6 +159,11 @@ static const pdesc_t PDESC[E_N][NPARAM] = {
      {PDN("DUREE", "LENGTH", "LARGO"), 0, 11, K_LIST, L_DUR}, {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0},
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
+    {{PDN("SOURCE", "SOURCE", "FUENTE"), 0, (int8_t)(BRK_N + NUSR - 1u), K_SRC, 0}, PD_NONE,
+     {PDN("ACCORD", "TUNE", "AFINA"), -12, 12, K_SIGN, 0}, PD_NONE, PD_NONE,
+     {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
+     {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0},
+     PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
 };
 /* the pages of the SOUND page (EDIT again: the next one); the FM track has two more: its operators; a SAMPLE
  * track one: its sample's edit. Every track has its TABLE last */
@@ -240,6 +246,10 @@ static const preset_t PRESETS[] = {
     {{"MON SAMPLE 2", "MY SAMPLE 2", "MI SAMPLE 2"}, E_SAMPLE, {(int8_t)(BRK_N + 1u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
     {{"MON SAMPLE 3", "MY SAMPLE 3", "MI SAMPLE 3"}, E_SAMPLE, {(int8_t)(BRK_N + 2u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
     {{"MON SAMPLE 4", "MY SAMPLE 4", "MI SAMPLE 4"}, E_SAMPLE, {(int8_t)(BRK_N + 3u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"ECHANT 1", "SAMPLER 1", "SAMPLER 1"}, E_SAMPLER, {(int8_t)(BRK_N + 0u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"ECHANT 2", "SAMPLER 2", "SAMPLER 2"}, E_SAMPLER, {(int8_t)(BRK_N + 1u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"ECHANT 3", "SAMPLER 3", "SAMPLER 3"}, E_SAMPLER, {(int8_t)(BRK_N + 2u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"ECHANT 4", "SAMPLER 4", "SAMPLER 4"}, E_SAMPLER, {(int8_t)(BRK_N + 3u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
 };
 #define KIT_DEMO 6                              /* the demo's kit (its first knob): SNES */
 #define BRK_DEMO 3                              /* the demo's break: ABYSSE (the boss is breakcore) */

@@ -170,7 +170,7 @@ static uint32_t lane_base(uint32_t t)
     case E_WAVE: return 45u;                    /* A2: the bass */
     case E_NOISE: return 96u;
     case E_FM: return 64u;
-    case E_KIT: case E_SAMPLE: return note_mode(t) == NM_NOTE ? 60u : 1u;
+    case E_KIT: case E_SAMPLE: case E_SAMPLER: return note_mode(t) == NM_NOTE ? 60u : 1u;
     default: return 69u;
     }
 }
@@ -1048,7 +1048,7 @@ static void sed_normalise(uint32_t t)
     const uint8_t *d;
     uint32_t len, rate, a, b, peak = 0;
     e->gain = 256;
-    if (prj.snd[t].engine != E_SAMPLE || !e->norm ||
+    if (!IS_SMP(prj.snd[t].engine) || !e->norm ||
         !smp_source((uint32_t)clampi(prj.snd[t].p[P_SRC], 0, BRK_N + NUSR - 1), &d, &len, &rate))
         return;
     a = sed_at(e->start, len);
