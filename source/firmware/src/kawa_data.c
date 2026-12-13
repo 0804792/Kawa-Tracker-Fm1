@@ -14,9 +14,9 @@ static const char *const LANG_CODE[LANG_N] = {"FR", "EN", "ES"};
 #define NTRK 6u                                /* six tracks: the FM-1's audio interrupt keeps a wide margin */
 enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_SAMPLER, E_N };
 #define IS_SMP(e) ((e) == E_SAMPLE || (e) == E_SAMPLER)   /* both sample engines (E_SAMPLER: notes only) */
-static const char *const ENGINE_NAMES[LANG_N][E_N] = {{"CARRE", "ONDE", "BRUIT", "FM", "KIT", "SAMPLE"},
-                                                      {"PULSE", "WAVE", "NOISE", "FM", "KIT", "SAMPLE"},
-                                                      {"PULSO", "ONDA", "RUIDO", "FM", "KIT", "SAMPLE"}};
+static const char *const ENGINE_NAMES[LANG_N][E_N] = {{"CARRE", "ONDE", "BRUIT", "FM", "KIT", "COUPE", "SAMPLE"},
+                                                      {"PULSE", "WAVE", "NOISE", "FM", "KIT", "SLICE", "SAMPLE"},
+                                                      {"PULSO", "ONDA", "RUIDO", "FM", "KIT", "CORTE", "SAMPLE"}};
 #define ENGINE_NAME ENGINE_NAMES[lang]
 static const uint8_t ENGINE_ICON[E_N] = {ICO_PULSE, ICO_WAVE, ICO_NOISE, ICO_FM, ICO_KIT, ICO_SAMPLE, ICO_SAMPLE};
 
