@@ -280,17 +280,17 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     if (a + 64u > b)
         a = b > 64u ? b - 64u : 0u;
     if (note_mode(t) == NM_SLICE) {                      /* slices: 16 across it, or where the edit put them */
-        uint32_t sl = note & 15u, w;
+        uint32_t sn = sed_n(se), sl = note % sn, w;
         if (se->manual) {
             s0 = sed_at(se->sl[sl], len);
-            w = sl < 15u ? sed_at(se->sl[sl + 1u], len) : b;
-            w = w > s0 ? (w - s0) << 4 : 0u;    /* (as 16 of them: the LENGTH below is in 64ths) */
+            w = sl + 1u < sn ? sed_at(se->sl[sl + 1u], len) : b;
+            w = w > s0 ? (w - s0) * sn : 0u;    /* (as 16 of them: the LENGTH below is in 64ths) */
         } else {
             w = b - a;
-            s0 = a + ((sl * w) >> 4);
+            s0 = a + (sl * w) / sn;
         }
         if (s0 < a) s0 = a;
-        s1 = q ? s0 + ((q * w) >> 6) : b;       /* LENGTH: quarters of a slice */
+        s1 = q ? s0 + (q * w) / (4u * sn) : b;       /* LENGTH: quarters of a slice */
     } else {                                    /* notes: from the start, C4 = as recorded */
         s0 = a;
         s1 = b;

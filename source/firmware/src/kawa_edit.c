@@ -1071,6 +1071,7 @@ static void sed_fix(sedit_t *e)                 /* the edit in order: start < en
     for (i = 1; i < 16u; i++)
         e->sl[i] = (uint16_t)clampi(e->sl[i], e->sl[i - 1u], e->end);
     e->rev = e->rev ? 1u : 0u;
+    if (e->pad > 16u) e->pad = 0u;           /* (the slice count) */
     e->manual = e->manual ? 1u : 0u;
     e->norm = e->norm ? 1u : 0u;
     e->gain = (uint16_t)clampi(e->gain, 64, 4096);

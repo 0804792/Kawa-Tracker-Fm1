@@ -50,6 +50,8 @@ typedef struct {
     uint16_t gain;                              /* Q8: 256 as recorded (NORMALISE sets it from the peak) */
     uint8_t rev, manual, norm, pad;
 } sedit_t;
+/* how many slices the sample edit has: 1..16 (the spare byte; 0 is 16, as in every project saved before) */
+static uint32_t sed_n(const sedit_t *e) { return e->pad >= 1u && e->pad < 16u ? e->pad : 16u; }
 /* the groove (M8's): the ticks of each row in turn (6 a straight 16th), in place of the swing when on */
 typedef struct {
     uint8_t tick[16];                           /* 1..12 */
