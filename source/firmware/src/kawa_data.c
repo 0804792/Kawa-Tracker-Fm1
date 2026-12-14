@@ -10,6 +10,7 @@ static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : 
 static const char *const LANG_CODE[LANG_N] = {"FR", "EN", "ES"};
 
 /* ---- engines: each of the eight tracks plays one, picked with its sound (SOUND, PRESETS) */
+#define SRC_N (BRK_N + NUSR + PRE_N)          /* the sources: the breaks, then the entries (MY 1 ..), then the presets (kawa_presets.h) */
 #define NUSR 16u                               /* the user samples, entries of any size (kawa_sysex.c) */
 #define NTRK 6u                                /* six tracks: the FM-1's audio interrupt keeps a wide margin */
 enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_SAMPLER, E_N };
@@ -154,12 +155,12 @@ static const pdesc_t PDESC[E_N][NPARAM] = {
      {PDN("DECLIN", "DECAY", "CAIDA"), -8, 8, K_SIGN, 0}, {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0}, PD_NONE, PD_NONE,
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
-    {{PDN("SOURCE", "SOURCE", "FUENTE"), 0, (int8_t)(BRK_N + NUSR - 1u), K_SRC, 0}, {PDN("MODE", "MODE", "MODO"), 0, 1, K_LIST, L_SMODE},
+    {{PDN("SOURCE", "SOURCE", "FUENTE"), 0, (int8_t)(SRC_N - 1u), K_SRC, 0}, {PDN("MODE", "MODE", "MODO"), 0, 1, K_LIST, L_SMODE},
      {PDN("ACCORD", "TUNE", "AFINA"), -12, 12, K_SIGN, 0}, {PDN("CALE", "FIT", "AJUSTE"), 0, 1, K_LIST, L_ONOFF},
      {PDN("DUREE", "LENGTH", "LARGO"), 0, 11, K_LIST, L_DUR}, {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0},
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
-    {{PDN("SOURCE", "SOURCE", "FUENTE"), 0, (int8_t)(BRK_N + NUSR - 1u), K_SRC, 0}, PD_NONE,
+    {{PDN("SOURCE", "SOURCE", "FUENTE"), 0, (int8_t)(SRC_N - 1u), K_SRC, 0}, PD_NONE,
      {PDN("ACCORD", "TUNE", "AFINA"), -12, 12, K_SIGN, 0}, PD_NONE, PD_NONE,
      {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0},

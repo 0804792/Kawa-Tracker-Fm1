@@ -604,7 +604,7 @@ static uint8_t mg_clone_to = 0xFF;              /* CLONE: the new pattern (the s
 
 static void mg_chop(pat_t *p, uint32_t t, uint32_t inten)
 {
-    uint32_t r, len = p->len, src = (uint32_t)clampi(prj.snd[t].p[P_SRC], 0, BRK_N + NUSR - 1), brk = src < BRK_N ? src : 99u;
+    uint32_t r, len = p->len, src = (uint32_t)clampi(prj.snd[t].p[P_SRC], 0, SRC_N - 1), brk = src < BRK_N ? src : 99u;
     if (note_mode(t) == NM_SLICE) {
         for (r = 0; r < len; r++) {
             uint32_t s = r % 16u, k, pick = s;
@@ -1049,7 +1049,7 @@ static void sed_normalise(uint32_t t)
     uint32_t len, rate, a, b, peak = 0;
     e->gain = 256;
     if (!IS_SMP(prj.snd[t].engine) || !e->norm ||
-        !smp_source((uint32_t)clampi(prj.snd[t].p[P_SRC], 0, BRK_N + NUSR - 1), &d, &len, &rate))
+        !smp_source((uint32_t)clampi(prj.snd[t].p[P_SRC], 0, SRC_N - 1), &d, &len, &rate))
         return;
     a = sed_at(e->start, len);
     b = sed_at(e->end, len);

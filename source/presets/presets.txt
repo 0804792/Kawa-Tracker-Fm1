@@ -1,0 +1,28 @@
+# KAWA's factory presets: the sounds that are in the firmware, after your MY 1 .. MY 16.
+# tools/gen_presets.py turns this folder into firmware/gen/kawa_presets.h, and refuses to if a limit is passed.
+#
+# budget: the most bytes of sound all the presets may take together (8-bit mu-law, 1 byte a sample).
+#         The firmware image has room for about 60000 while the six breaks are in; 198000 more without them.
+# max:    the most presets (the firmware's source list is 6 breaks + 16 MY + this, at most 127).
+budget 49152
+max 32
+#
+# file           name (11 characters at most)   rate: Hz from 2000 to 48000, or original
+#                (the name goes on the screen; the order here is the order of the source list)
+kick1.wav      KICK 1      11025
+kick2.wav      KICK 2      11025
+snare1.wav     SNARE 1     16000
+snare2.wav     SNARE 2     16000
+clap.wav       CLAP        16000
+hat_c.wav      HAT C       16000
+hat_o.wav      HAT O       16000
+tom_lo.wav     TOM LO      8000
+tom_hi.wav     TOM HI      8000
+rim.wav        RIM         16000
+cowbell.wav    COWBELL     11025
+shaker.wav     SHAKER      16000
+conga.wav      CONGA       8000
+bass_sub.wav   BASS SUB    8000
+bass_saw.wav   BASS SAW    8000
+epiano.wav     EPIANO      11025
+pluck.wav      PLUCK       11025

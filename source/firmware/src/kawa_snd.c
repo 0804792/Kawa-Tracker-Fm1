@@ -242,6 +242,14 @@ static int smp_source(uint32_t src, const uint8_t **d, uint32_t *len, uint32_t *
         return 1;
     }
     src -= BRK_N;
+    if (src >= NUSR) {                          /* a preset: in the firmware, any length and rate */
+        src -= NUSR;
+        if (src >= PRE_N) return 0;
+        *d = PRE_DATA + PRE_OFF[src];
+        *len = PRE_OFF[src + 1u] - PRE_OFF[src];
+        *rate = PRE_RATE[src];
+        return *len > 64u;
+    }
     if (src < NUSR && usr_data[src] && usr_hdr[src].len > 64u) {
         *d = usr_data[src];
         *len = usr_hdr[src].len;
@@ -270,7 +278,7 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     uint32_t len, rate, s0, s1, a, b, ratio, q = DUR_Q[clampi(p[P_LEN], 0, 11)];
     int32_t sv, semis = p[P_STUNE] + ((lv_mask >> t & 1u) ? lv_transpose : 0) + (trick(k, FX_PITCH, &sv) ? sv : 0) + smp_extra;
     smp_extra = 0;
-    if (!smp_source((uint32_t)clampi(p[P_SRC], 0, BRK_N + NUSR - 1), &d, &len, &rate))
+    if (!smp_source((uint32_t)clampi(p[P_SRC], 0, SRC_N - 1), &d, &len, &rate))
         return;
     if (o->on)
         o->gtgt = 0, o->gstep = -(32767 / 96);  /* ~2 ms */

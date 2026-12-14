@@ -198,6 +198,10 @@ static void src_text(int32_t v, char *s)        /* a SAMPLE's source: a break, o
     const char *n;
     s[0] = 0;
     if (v < (int32_t)BRK_N) { str_cat(s, BRK_NAME[v < 0 ? 0 : v]); return; }
+    if ((uint32_t)v >= BRK_N + NUSR) {          /* a preset */
+        if ((uint32_t)v - BRK_N - NUSR < PRE_N) str_cat(s, PRE_NAME[(uint32_t)v - BRK_N - NUSR]);
+        return;
+    }
     n = usr_name((uint32_t)v - BRK_N);
     if (n) { str_cat(s, n); return; }
     str_cat(s, TR("MON ", "MY ", "MI "));
@@ -844,7 +848,7 @@ static void draw_smp(uint32_t t, uint16_t col, int edit)
 {
     const int8_t *p = prj.snd[t].p;
     const sedit_t *se = &prj.sed[t];
-    uint32_t src = (uint32_t)clampi(p[P_SRC], 0, BRK_N + NUSR - 1), x, playing = 999, i, k = 0, slices = note_mode(t) == NM_SLICE;
+    uint32_t src = (uint32_t)clampi(p[P_SRC], 0, SRC_N - 1), x, playing = 999, i, k = 0, slices = note_mode(t) == NM_SLICE;
     const smpv_t *v = smp[t][0].on ? &smp[t][0] : smp[t][1].on ? &smp[t][1] : 0;
     const uint8_t *d;
     uint32_t len = 1, rate;
@@ -901,7 +905,7 @@ static void sed_mark_text(uint32_t t, char *n, char *pos)   /* SAMPLE EDIT: the 
         uint32_t b = se->end;
         v = se->start + (uint32_t)(((b - se->start) * (se_cur - 1u)) >> 4);
     }
-    if (!smp_source((uint32_t)clampi(prj.snd[t].p[P_SRC], 0, BRK_N + NUSR - 1), &d, &len, &rate)) len = 0;
+    if (!smp_source((uint32_t)clampi(prj.snd[t].p[P_SRC], 0, SRC_N - 1), &d, &len, &rate)) len = 0;
     f = se_cur == 1u && v >= 65535u ? len : sed_at(v, len);
     str_cat(fmt_u(pos, f * 1000u / (rate ? rate : 22050u), 0), "MS");
 }

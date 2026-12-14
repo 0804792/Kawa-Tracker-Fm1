@@ -34,6 +34,7 @@
 #include "platform.c"
 #include "kawa_tables.h"
 #include "kawa_breaks.h"
+#include "kawa_presets.h"
 #include "kawa_art.h"
 #include "kawa_photo.h"
 #include "kawa_fm.h"
