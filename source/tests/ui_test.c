@@ -838,6 +838,41 @@ int main(void)
     tap(BTN_FX);
     CHECK(page == PG_TRACK, "20. FX: back (%u)", page);
 
+    /* 21. AUDITION: the song stopped, SELECT lands on a cell and it sounds; ARP + PLAY: the whole row; not while playing */
+    fresh();
+    prj.pat[0].c[2][0].note = 60; prj.pat[0].c[2][0].vol = 12;
+    prj.pat[0].c[2][1].note = 64; prj.pat[0].c[2][1].vol = 12;
+    prj.pat[0].c[2][2].note = 67; prj.pat[0].c[2][2].vol = 12;
+    arp_held = rec_held = home_held = 0;
+    memset(pv_ms, 0, sizeof pv_ms);
+    enc(ENC_SELECT, 1);                         /* row 1: empty */
+    CHECK(!pv_ms[0] && !pv_ms[1] && !pv_ms[2], "21. an empty row makes no sound");
+    enc(ENC_SELECT, 1);                         /* row 2: three cells; the cursor is on track 0 */
+    CHECK(cur_row == 2u && pv_ms[0] && !pv_ms[1] && !pv_ms[2], "21. a cell: only the track's own (%u %u %u)", pv_ms[0], pv_ms[1], pv_ms[2]);
+    CHECK(peak_of(30) > 0, "21. the cell is heard");
+    fm1_ms += 400u; try_note_ends();
+    CHECK(!pv_ms[0], "21. it ends by itself");
+    enc(ENC_ALGORITHM, 1);                      /* the same row, the next track */
+    CHECK(cur_trk == 1u && pv_ms[1] && !pv_ms[0], "21. another track, the same row: that track's cell");
+    fm1_ms += 400u; try_note_ends();
+    button_down(BTN_ARP);
+    tap(BTN_PLAY);
+    button_up(BTN_ARP);
+    CHECK(aud_row && !sq_play && pv_ms[0] && pv_ms[1] && pv_ms[2], "21. ARP + PLAY: the whole row (%u %u %u, play %u)", pv_ms[0], pv_ms[1], pv_ms[2], sq_play);
+    CHECK(prj.pat[0].c[2][1].note == 64, "21. the ARP tap did not clear the cell");
+    CHECK(peak_of(30) > 0, "21. the row is heard");
+    fm1_ms += 400u; try_note_ends();
+    enc(ENC_SELECT, 1);
+    CHECK(!pv_ms[0] && !pv_ms[1] && !pv_ms[2], "21. row 3 is empty");
+    enc(ENC_SELECT, -1);
+    CHECK(pv_ms[0] && pv_ms[1] && pv_ms[2], "21. back on row 2: all three in row mode");
+    button_down(BTN_ARP);
+    tap(BTN_PLAY);
+    button_up(BTN_ARP);
+    CHECK(!aud_row, "21. ARP + PLAY again: back to the cell");
+    sq_req = 2; block();
+    aud_row = 0;
+
     printf("ui_test: %s\n", fails ? "FAILED" : "passed");
     return fails != 0;
 }

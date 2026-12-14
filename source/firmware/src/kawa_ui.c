@@ -2454,6 +2454,19 @@ static void try_note_ends(void)
         }
 }
 
+/* AUDITION: with the song stopped, the cursor's cell sounds as it moves (the track's own), or the whole row (all the tracks,
+ * to hear a chord or how the sounds blend). ARP held + PLAY switches between the two. */
+static uint8_t aud_row;
+static void audition(void)
+{
+    uint32_t t;
+    if (sq_play || tools_open || page != PG_TRACK) return;
+    for (t = 0; t < NTRK; t++) {
+        const cell_t *c = &P()->c[cur_row % plen()][t];
+        if ((aud_row || t == (uint32_t)cur_trk) && c->note && c->note != NOTE_OFF) try_cell(t, c);
+    }
+}
+
 /* the pattern that plays after this one ends (a live take on its first row) */
 static uint32_t next_pat(void)                  /* the pattern after the one playing, by the sequencer's own rule at the end of a pattern */
 {
@@ -3062,6 +3075,11 @@ static void button_down(uint32_t b)
             lfx_keys = 0;
             ev_push(EV_KILL, NTRK, 0, 0, 0, 0);
             toast("PANIC");
+        } else if (arp_held && page == PG_TRACK && !sq_play && !tools_open) {   /* ARP + PLAY: audition a cell, or a row */
+            arp_turned = 1;
+            aud_row ^= 1u;
+            toast(aud_row ? TR("ECOUTE: LIGNE", "AUDITION: ROW", "ESCUCHA: FILA") : TR("ECOUTE: CELLULE", "AUDITION: CELL", "ESCUCHA: CELDA"));
+            audition();
         } else
             play_toggle();
         break;
@@ -3458,6 +3476,7 @@ static void ui_input(void)
         case PG_TRACK: {
             int32_t r = ((int32_t)cur_row + d) % (int32_t)plen();
             cur_row = (uint8_t)(r < 0 ? r + (int32_t)plen() : r);
+            audition();
             break;
         }
         default: break;
@@ -3494,6 +3513,7 @@ static void ui_input(void)
         for (k = 0; k < sp_n(trk()); k++)
             if (sp_at(trk(), k) == sp_was) { snd_page = (uint8_t)k; break; }
         grid_held = -1;
+        audition();
     }
     if ((d = fm1_enc_take(ENC_PRESETS)) != 0) {
         last_input_ms = fm1_ms;
