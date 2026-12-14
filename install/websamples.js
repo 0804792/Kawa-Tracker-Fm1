@@ -3,8 +3,9 @@
 /* KAWA's web sample importer: install/kawa_samples.py in JavaScript, over Web MIDI (with SysEx).
  *
  * Two halves, both used by samples.html and run by the Node test (source/tests/websamples_test.js):
- *   - the conversion, a port of kawa_samples.py's prepare(): mono, resampled to 22050 Hz (or 11025), the silence
- *     before the sound gone, cut to the slot, normalised to 0.95, a fade out, 8-bit mu-law. For a WAV file the
+ *   - the conversion, a port of kawa_samples.py's prepare(): mono, resampled to the chosen rate (2000 to 48000 Hz,
+ *     or the file's own), the silence before the sound gone, cut to the slot, normalised to 0.95 (unless switched
+ *     off), a fade out, 8-bit mu-law. For a WAV file the
  *     result is the Python tool's, byte for byte (the test checks it); other formats are decoded by the browser;
  *   - the protocol of firmware/src/kawa_sysex.c: F0 7D 4B 57 cmd pack7(args) F7, one request and one reply
  *     (INFO, BEGIN, WRITE, END, ERASE, LIST), 256 bytes a WRITE, a CRC-32 in the END header, the Python tool's
@@ -30,13 +31,17 @@
 const USR_SIZE = 0x9000, USR_DATA = 0x100;
 const CAP = USR_SIZE - USR_DATA;                      // 36608 B of sound: 1.66 s at 22050 Hz, 3.3 s at 11025 Hz
 const MAGIC = 0x504D534B;                             // "KSMP" (usr_hdr_t.magic)
-const RATE = 22050, RATES = [22050, 11025];
+const RATE = 22050, RATES = [22050, 11025];           // the usual ones (the page's presets)
+const RATE_MIN = 2000, RATE_MAX = 48000;              // kawa_core.c USR_RATE_MIN / USR_RATE_MAX: what the firmware accepts
+const USR_SEC = 0x1000, PROTO = 2;
+const validRate = r => Number.isInteger(r) && r >= RATE_MIN && r <= RATE_MAX;
+const sectorsFor = len => Math.ceil((len + USR_DATA) / USR_SEC);   // sectors an entry of this length takes
 const NSLOTS = 4, NAME_MAX = 11, PACKET = 256, MIN_LEN = 64, HEADER_LEN = 36;
 const SILENCE = 0.003, PEAK = 0.95, FADE = 64;        // kawa_samples.py prepare()
 const CMD = { INFO: 1, BEGIN: 2, WRITE: 3, END: 4, ERASE: 5, LIST: 6 };
 const CMD_NAME = ["", "INFO", "BEGIN", "WRITE", "END", "ERASE", "LIST"];
 const RC = { 0: "ok", 1: "bad arguments", 2: "busy: stop KAWA first", 3: "flash error", 4: "CRC mismatch",
-             5: "out of order / no session" };
+             5: "out of order / no session", 6: "no room" };
 // milliseconds: the Python tool's seconds x 1000 (ask(): INFO and LIST 2 s, BEGIN and END 3 s, WRITE 1.5 s,
 // ERASE 5 s, two tries). open and portopen are the web's own. The tests shorten them.
 const DELAY = { open: 300, portopen: 5000, tries: 2, info: 2000, list: 2000, begin: 3000, write: 1500, end: 3000,
@@ -84,6 +89,11 @@ function messageOf(code, d) {
         return "The sound did not arrive intact (checksum mismatch). Send it again.";
     case "order":
         return "The transfer went out of order (a frame was lost). Send it again.";
+    case "full":
+        return "The FM-1's sample memory is full. Erase a sample you no longer need, then send again.";
+    case "oldfw":
+        return "This FM-1 runs an older KAWA that does not know this page's protocol. Update the FM-1 to the firmware " +
+               "that came with this page (or use the matching older page).";
     case "rcX":
         return `The FM-1 answered with an unknown code (${d.rc}).`;
     case "timeout":
@@ -224,14 +234,14 @@ function uploadFrames(slot, data, rate, name) {       // BEGIN, WRITE x n, END: 
 }
 
 /* Everything the firmware would refuse is refused here first (kawa_sysex.c: slot < NUSR, len 64 .. USR_CAP,
- * rate 22050 or 11025, WRITE <= 256 B at multiples of 256). Throws KawaError "badslot" / "badargs" / "toobig". */
+ * rate 2000 .. 48000, WRITE <= 256 B at multiples of 256). Throws KawaError "badslot" / "badargs" / "toobig". */
 function validateUpload(slot, data, rate, name, limits) {
     const slots = (limits && limits.slots) || NSLOTS, cap = Math.min((limits && limits.cap) || CAP, CAP);
     if (!Number.isInteger(slot) || slot < 0 || slot >= slots) throw new KawaError("badslot", { slot });
     if (!(data instanceof Uint8Array)) throw new KawaError("badargs", { why: "the sound is not a byte array" });
     if (data.length < MIN_LEN) throw new KawaError("badargs", { why: "the sound is shorter than 64 bytes" });
     if (data.length > cap) throw new KawaError("toobig", { length: data.length, cap });
-    if (!RATES.includes(rate)) throw new KawaError("badargs", { why: "the rate must be 22050 or 11025 Hz" });
+    if (!validRate(rate)) throw new KawaError("badargs", { why: "the rate must be from 2000 to 48000 Hz" });
     if (typeof name !== "string") throw new KawaError("badargs", { why: "no name" });
 }
 
@@ -377,9 +387,11 @@ function stream(src, rate) {
  *   silent  nothing above 0.003 anywhere: the Python tool would send (and amplify) it all the same; the page refuses
  *   start / total / kept   in samples at `rate`: where the kept part begins in the converted whole, its length */
 function prepare(src, o) {
-    const rate = (o && o.rate) || RATE, cap = Math.min((o && o.cap) || CAP, CAP);
-    if (!RATES.includes(rate)) throw new KawaError("badargs", { why: "the rate must be 22050 or 11025 Hz" });
+    const cap = Math.min((o && o.cap) || CAP, CAP), normalise = !(o && o.normalise === false);
     if (!src || !(src.rate >= 1)) throw new KawaError("decode", { why: "no sound in it" });
+    /* keepRate: the file's own rate, kept as it is (no resampling) when the firmware takes it, else the nearest it does */
+    const rate = o && o.keepRate ? Math.min(RATE_MAX, Math.max(RATE_MIN, Math.round(src.rate))) : ((o && o.rate) || RATE);
+    if (!validRate(rate)) throw new KawaError("badargs", { why: "the rate must be from 2000 to 48000 Hz" });
     if (!(src.length >= 1)) throw new KawaError("short");
     const st = stream(src, rate);
     let first = -1;
@@ -397,7 +409,7 @@ function prepare(src, o) {
         const m = Math.abs(v);
         if (m > peak) peak = m;
     }
-    if (peak > 0) {
+    if (normalise && peak > 0) {
         const g = PEAK / peak;
         for (let j = 0; j < n; j++) a[j] *= g;
     }
@@ -540,26 +552,31 @@ function findPorts(access, want) {
 
 const ascii = b => Array.from(b, c => (c >= 32 && c < 127 ? String.fromCharCode(c) : "?")).join("");
 const nameText = b => { const z = b.indexOf(0); return ascii(z < 0 ? b : b.subarray(0, z)); };   // (a LIST name: up to the NUL)
-function parseInfo(b) {                               // rc, "KAWA", version (4 chars), slots, capacity (3 B LE)
+function parseInfo(b) {   // rc, "KAWA", version (4), entries, capacity (3 B LE), sectors in all, free sectors, protocol
     if (!b || b.length < 5 || b[0] !== 0 || ascii(b.subarray(1, 5)) !== "KAWA") return null;
     return {
         version: b.length >= 9 ? ascii(b.subarray(5, 9)).trim() : "",
         slots: b.length >= 10 ? b[9] : NSLOTS,
         cap: b.length >= 13 ? (b[10] | b[11] << 8 | b[12] << 16) : CAP,
+        sectors: b.length >= 14 ? b[13] : 0,
+        free: b.length >= 15 ? b[14] : 0,
+        proto: b.length >= 16 ? b[15] : 1,
     };
 }
-function parseList(b, slots) {                        // rc, then per slot: used, rate (2 B), len (3 B), name (12 B)
-    const n = Math.min(slots, Math.floor((b.length - 1) / 18)), out = [];
+function parseList(b) {   // rc, first, count, then per entry: used, rate (2 B), len (3 B), name (12 B), sectors, first sector
+    if (!b || b.length < 3) return [];
+    const first = b[1], n = Math.min(b[2], Math.floor((b.length - 3) / 20)), out = [];
     for (let k = 0; k < n; k++) {
-        const q = b.subarray(1 + 18 * k, 19 + 18 * k);
+        const q = b.subarray(3 + 20 * k, 23 + 20 * k);
         const nm = nameText(q.subarray(6, 18));
         const rate = q[1] | q[2] << 8, len = q[3] | q[4] << 8 | q[5] << 16;
-        out.push({ slot: k, used: q[0] !== 0, rate, len, name: nm, seconds: q[0] && rate ? len / rate : 0 });
+        out.push({ slot: first + k, used: q[0] !== 0, rate, len, name: nm, seconds: q[0] && rate ? len / rate : 0,
+                   sectors: q[18], sector: q[19] });
     }
     return out;
 }
 function rcError(rc, step) {
-    const code = { 1: "args", 2: "busy", 3: "flash", 4: "crc", 5: "order" }[rc] || "rcX";
+    const code = { 1: "args", 2: "busy", 3: "flash", 4: "crc", 5: "order", 6: "full" }[rc] || "rcX";
     return new KawaError(code, { rc, step });
 }
 const rcCheck = (body, step) => { if (body[0] !== 0) throw rcError(body[0], step); return body; };
@@ -580,11 +597,15 @@ class Fm1 {
     }
     list() {
         return this._exclusive(async () => {
-            const b = await this.link.ask(CMD.LIST, [], DELAY.list);
-            rcCheck(b, "LIST");
-            const l = parseList(b, this.info.slots);
-            if (!l.length) throw new KawaError("badreply", { step: "LIST" });
-            return l;
+            const l = [];
+            while (l.length < this.info.slots) {                     // four entries a reply
+                const b = await this.link.ask(CMD.LIST, [l.length], DELAY.list);
+                rcCheck(b, "LIST");
+                const p = parseList(b);
+                if (!p.length || p[0].slot !== l.length) throw new KawaError("badreply", { step: "LIST" });
+                l.push(...p);
+            }
+            return l.slice(0, this.info.slots);
         });
     }
     erase(slot) {
@@ -627,7 +648,7 @@ class Fm1 {
                 if (end[0] === 5 && link.tries > 1) {
                     /* the first END may have been taken and its answer lost: the second finds no session (code 5).
                      * The slot says what happened. */
-                    const l = parseList(rcCheck(await link.ask(CMD.LIST, [], DELAY.list), "LIST"), this.info.slots)[slot];
+                    const l = parseList(rcCheck(await link.ask(CMD.LIST, [slot], DELAY.list), "LIST"))[0];
                     if (!(l && l.used && l.len === n && l.rate === rate && l.name === nameText(headerName(name)))) rcCheck(end, "END");
                 } else rcCheck(end, "END");
             } catch (e) {
@@ -672,6 +693,7 @@ async function connect(opts) {
         catch (e) { throw e instanceof KawaError && e.code === "timeout" ? new KawaError("noanswer") : e; }
         info = parseInfo(body);
         if (!info) throw new KawaError("notkawa");
+        if (info.proto !== PROTO) throw new KawaError("oldfw");
     } catch (e) {
         await link.close();
         throw e;
@@ -704,7 +726,7 @@ async function sendAll(fm1, jobs, hooks) {
 }
 
 return {
-    USR_SIZE, USR_DATA, CAP, MAGIC, RATE, RATES, NSLOTS, NAME_MAX, PACKET, MIN_LEN, HEADER_LEN, SILENCE, PEAK, FADE,
+    USR_SIZE, USR_DATA, USR_SEC, CAP, MAGIC, RATE, RATES, RATE_MIN, RATE_MAX, PROTO, sectorsFor, validRate, NSLOTS, NAME_MAX, PACKET, MIN_LEN, HEADER_LEN, SILENCE, PEAK, FADE,
     CMD, CMD_NAME, RC, DELAY, PORT_RE, KawaError, ULAW,
     pack7, unpack7, frame, parseReply, crc32, headerName, header, uploadFrames, validateUpload,
     mulawByte, mulawToFloat, fromChannels, readWav, decodeWithBrowser, prepare, assertSendable, cleanName, nameFromFile,

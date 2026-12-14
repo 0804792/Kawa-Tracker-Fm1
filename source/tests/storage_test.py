@@ -132,6 +132,13 @@ s.upload(7, 1, data(2000, 7), "CUT", cut=True)        # a cut upload: no header
 s.rescan()                                            # a restart
 s.send(INFO)
 lists(s)
+s.upload(8, 1, data(3000, 9), "R8000", rate=8000)    # any rate from 2000 to 48000 Hz
+s.upload(9, 1, data(3000, 10), "R48000", rate=48000)
+s.upload(10, 1, data(3000, 11), "R1000", rate=1000)   # below the range: refused at END (CRC / header check)
+s.upload(11, 1, data(3000, 12), "R49000", rate=49000) # above it
+s.upload(12, 1, data(3000, 13), "R16000", rate=16000)
+s.send(INFO)
+lists(s)
 s.upload(1, 3, data(9000, 8), "LOOP B2")              # entry 1 again: it was erased, 3 sectors fit nowhere before 13? see below
 s.send(INFO)
 lists(s)
@@ -184,10 +191,19 @@ check(b[14] == 24, "INFO after the restart: 24 sectors free (the cut upload left
 L3 = entries([nxt(LIST) for _ in range(4)])
 same = all(L3[k] == L2[k] for k in (0, 2, 3, 4)) and not L3[1][0] and not L3[7][0]
 check(same, "after the restart the entries are read back from their headers, as they were; the cut one is not there")
+check(all(x == 0 for x in take_upload(n_chunks(3000))), "entry 8 at 8000 Hz accepted")
+check(all(x == 0 for x in take_upload(n_chunks(3000))), "entry 9 at 48000 Hz accepted")
+r10 = take_upload(n_chunks(3000)); check(r10[-1] == 4 and not any(r10[:-1]), "entry 10 at 1000 Hz: refused at END (rc 4)")
+r11 = take_upload(n_chunks(3000)); check(r11[-1] == 4 and not any(r11[:-1]), "entry 11 at 49000 Hz: refused at END (rc 4)")
+check(all(x == 0 for x in take_upload(n_chunks(3000))), "entry 12 at 16000 Hz accepted")
+b = nxt(INFO)
+check(b[14] == 24 - 3, "INFO: 21 sectors free (the refused ones took none)")
+L5 = entries([nxt(LIST) for _ in range(4)])
+check(L5[8][1] == 8000 and L5[9][1] == 48000 and L5[12][1] == 16000 and not L5[10][0] and not L5[11][0], "LIST: the rates as sent; the refused entries are empty")
 check(all(x == 0 for x in take_upload(n_chunks(9000))), "entry 1 again: 3 sectors")
 b = nxt(INFO)
-check(b[14] == 21, "INFO: 21 sectors free")
+check(b[14] == 18, "INFO: 18 sectors free")
 L4 = entries([nxt(LIST) for _ in range(4)])
-check(L4[1][4] == 3 and L4[1][5] == 13 and L4[1][3] == "LOOP B2", "entry 1 lands after the others, at sector 13")
+check(L4[1][4] == 3 and L4[1][3] == "LOOP B2" and L4[8][1] == 8000, "entry 1 lands in the free space; the other rates are still there")
 print("storage_test: %s" % ("passed" if not fails else "FAILED (%d)" % len(fails)))
 sys.exit(1 if fails else 0)

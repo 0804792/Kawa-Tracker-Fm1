@@ -272,6 +272,28 @@ test("a sound that is too long is cut (and says so), the slot is exactly full; t
     await ctx.close();
 });
 
+test("any rate, keep-the-original-rate and the Normalise box: the FM-1 holds what the page converted", async () => {
+    const { ctx, page } = await open();
+    await files(page, [["long.wav", F.long]]);
+    await settled(page, 1);
+    const it = page.locator(".item").nth(0);
+    await it.locator("select.rate").selectOption("48000");
+    await page.waitForFunction(() => window.__kawaSamples.items[0].prep && window.__kawaSamples.items[0].prep.rate === 48000);
+    assert.match(await itemText(page, 0, ".info"), /48 kHz/);
+    await it.locator("select.rate").selectOption("0");
+    await page.waitForFunction(() => window.__kawaSamples.items[0].prep && window.__kawaSamples.items[0].prep.rate !== 48000);
+    const orig = await page.evaluate(() => window.__kawaSamples.items[0].prep.rate);
+    assert.equal(orig, K.readWav(new Uint8Array(F.long)).rate, "the file's own rate");
+    await it.locator("select.rate").selectOption("16000");
+    await it.locator("input.norm").uncheck();
+    await page.waitForFunction(() => { const p = window.__kawaSamples.items[0].prep; return p && p.rate === 16000 && window.__kawaSamples.items[0].norm === false; });
+    await page.locator("#send").click();
+    await page.waitForFunction(() => /^Done\./.test(document.getElementById("summary").textContent), null, { timeout: 15000 });
+    assert.deepEqual(await devSlot(page, 0), Array.from(K.prepare(K.readWav(new Uint8Array(F.long)), { rate: 16000, normalise: false }).data));
+    assert.equal(await page.evaluate(() => window.__dev.usrHdr[0].rate), 16000);
+    await ctx.close();
+});
+
 test("silence and a too-short file are refused with a clear message and cannot be sent", async () => {
     const { ctx, page } = await open();
     await files(page, [["silence.wav", F.silent]]);

@@ -103,7 +103,7 @@ static uint32_t kw_crc(const uint8_t *p, uint32_t n) { return ~crc_step(0xFFFFFF
 
 static int usr_check(uint32_t at, uint32_t ns, const usr_hdr_t *h)   /* a header and the sound after it agree */
 {
-    if (h->magic != USR_MAGIC || h->len < 64u || h->len > usr_capn(ns) || (h->rate != 22050u && h->rate != 11025u))
+    if (h->magic != USR_MAGIC || h->len < 64u || h->len > usr_capn(ns) || h->rate < USR_RATE_MIN || h->rate > USR_RATE_MAX)
         return 0;
     return kw_crc(kw_xip(at + USR_DATA), h->len) == h->crc;
 }

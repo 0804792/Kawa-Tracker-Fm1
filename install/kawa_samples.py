@@ -3,12 +3,13 @@
 """Put your own sounds into KAWA's four sample slots, over USB (the FM-1 running KAWA 0.2 or later).
 
   python3 install/kawa_samples.py list
-  python3 install/kawa_samples.py put 1 kick.wav [--name KICK] [--rate 11025]
+  python3 install/kawa_samples.py put 1 kick.wav [--name KICK] [--rate 16000 | --rate original] [--no-normalise]
   python3 install/kawa_samples.py erase 1
   python3 install/kawa_samples.py script 1 kick.wav out.txt     (frames for the simulator, source/tests/host.c)
 
-The sound is mixed to mono, resampled to 22050 Hz (or 11025: twice as long), normalised and stored as 8-bit
-mu-law, as KAWA's breaks: at most 36608 bytes, 1.66 s at 22050 Hz, 3.3 s at 11025 Hz (longer sounds are cut).
+The sound is mixed to mono, resampled to the rate you choose (--rate, any from 2000 to 48000 Hz, default 22050;
+"original" keeps the file's own), normalised (unless --no-normalise) and stored as 8-bit mu-law, as KAWA's
+breaks: at most 36608 bytes, 1.66 s at 22050 Hz, 3.3 s at 11025 Hz (longer sounds are cut).
 WAV files are read directly; other formats if the soundfile module is there. Then, on the FM-1: a track's
 SOUND page, engine SAMPLE, SOURCE = MY 1 .. MY 4. KAWA must be stopped (not playing) while a sound goes in.
 Needs rtmidi2 (pip install rtmidi2), or mido with python-rtmidi, to talk to the FM-1.
@@ -26,7 +27,9 @@ import numpy as np
 
 CMD = {"INFO": 1, "BEGIN": 2, "WRITE": 3, "END": 4, "ERASE": 5, "LIST": 6}
 RC = {0: "ok", 1: "bad arguments", 2: "busy: stop KAWA first", 3: "flash error", 4: "CRC mismatch",
-      5: "out of order / no session"}
+      5: "out of order / no session", 6: "no room"}
+RATE_MIN, RATE_MAX = 2000, 48000                # kawa_core.c USR_RATE_MIN / USR_RATE_MAX
+PROTO = 2
 CAP = 0x9000 - 0x100
 MAGIC = 0x504D534B
 
@@ -130,8 +133,23 @@ def load(path):
     return a.mean(axis=1), sr
 
 
-def prepare(path, rate=22050):
+def rate_arg(text):                             # --rate: a number from 2000 to 48000, or "original"
+    if text == "original":
+        return 0
+    try:
+        r = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("a rate in Hz, or original")
+    if not RATE_MIN <= r <= RATE_MAX:
+        raise argparse.ArgumentTypeError(f"from {RATE_MIN} to {RATE_MAX} Hz")
+    return r
+
+
+def prepare(path, rate=22050, normalise=True):
+    """-> (mu-law bytes, rate); rate 0 = the file's own (as near as the FM-1 takes)"""
     a, sr = load(path)
+    if rate == 0:
+        rate = min(RATE_MAX, max(RATE_MIN, int(round(sr))))
     if sr != rate:                              # linear resampling, after a gentle low-pass when going down
         if sr > rate:
             k = max(1, int(round(sr / rate)))
@@ -145,12 +163,12 @@ def prepare(path, rate=22050):
     if len(a) < 64:
         raise SystemExit(f"{path}: too short")
     peak = np.max(np.abs(a))
-    if peak > 0:
+    if normalise and peak > 0:
         a = a * (0.95 / peak)
     n = len(a)
     fade = min(64, n // 4)                      # no click at the end
     a[n - fade:] *= np.linspace(1, 0, fade)
-    return mulaw(a).tobytes()
+    return mulaw(a).tobytes(), rate
 
 
 def header(data, rate, name):
@@ -214,16 +232,18 @@ class Device:
         raise SystemExit(f"{cmd}: no answer (is it KAWA 0.2 or later, and stopped?)")
 
 
-def show_list(body):
-    if body[0]:
-        raise SystemExit("LIST: " + RC.get(body[0], str(body[0])))
-    for k in range(4):
-        q = body[1 + 18 * k:19 + 18 * k]
-        if q[0]:
-            rate, n = q[1] | q[2] << 8, q[3] | q[4] << 8 | q[5] << 16
-            print(f"MY {k + 1}: {q[6:18].split(b'\0')[0].decode()}  {n} B, {rate} Hz, {n / rate:.2f} s")
-        else:
-            print(f"MY {k + 1}: empty")
+def show_list(dev):
+    for first in range(0, 4, 4):                # (the page's four; the FM-1 has room for more, see the INFO reply)
+        body = dev.ask("LIST", frame("LIST", bytes([first])))
+        if body[0]:
+            raise SystemExit("LIST: " + RC.get(body[0], str(body[0])))
+        for k in range(min(body[2], (len(body) - 3) // 20)):
+            q = body[3 + 20 * k:23 + 20 * k]
+            if q[0]:
+                rate, n = q[1] | q[2] << 8, q[3] | q[4] << 8 | q[5] << 16
+                print(f"MY {first + k + 1}: {q[6:18].split(b'\0')[0].decode()}  {n} B, {rate} Hz, {n / rate:.2f} s")
+            else:
+                print(f"MY {first + k + 1}: empty")
 
 
 def main():
@@ -234,7 +254,8 @@ def main():
     p.add_argument("slot", type=int, choices=range(1, 5))
     p.add_argument("file")
     p.add_argument("--name")
-    p.add_argument("--rate", type=int, default=22050, choices=(22050, 11025))
+    p.add_argument("--rate", type=rate_arg, default=22050, help="2000 to 48000 Hz, or original")
+    p.add_argument("--no-normalise", action="store_true", help="keep the level as recorded")
     e = sub.add_parser("erase")
     e.add_argument("slot", type=int, choices=range(1, 5))
     s = sub.add_parser("script")
@@ -242,15 +263,16 @@ def main():
     s.add_argument("file")
     s.add_argument("out")
     s.add_argument("--name")
-    s.add_argument("--rate", type=int, default=22050, choices=(22050, 11025))
+    s.add_argument("--rate", type=rate_arg, default=22050, help="2000 to 48000 Hz, or original")
+    s.add_argument("--no-normalise", action="store_true", help="keep the level as recorded")
     s.add_argument("--start", type=int, default=3000, help="ms of the first frame")
     a = ap.parse_args()
     if a.cmd == "script":
-        data = prepare(a.file, a.rate)
+        data, rate = prepare(a.file, a.rate, not a.no_normalise)
         t = a.start
         with open(a.out, "w") as f:
             f.write(f"# {a.file} into MY {a.slot} ({len(data)} B)\n")
-            for name, msg in upload_frames(a.slot - 1, data, a.rate, a.name or Path(a.file).stem):
+            for name, msg in upload_frames(a.slot - 1, data, rate, a.name or Path(a.file).stem):
                 f.write(f"{t} sysex {msg.hex().upper()}\n")
                 t += 3
         print(f"{a.out}: {len(data)} B, ends at {t} ms")
@@ -259,20 +281,22 @@ def main():
     info = dev.ask("INFO", frame("INFO"))
     if info[:5] != b"\0KAWA":
         raise SystemExit("the FM-1 does not run KAWA 0.2 or later")
+    if len(info) < 16 or info[15] != PROTO:
+        raise SystemExit("this FM-1 runs an older KAWA than this tool: update the firmware (or use the matching older tool)")
     if a.cmd == "list":
-        show_list(dev.ask("LIST", frame("LIST")))
+        show_list(dev)
     elif a.cmd == "erase":
         r = dev.ask("ERASE", frame("ERASE", bytes([a.slot - 1])), timeout=5)
         print("erase:", RC.get(r[0], r[0]))
     else:
-        data = prepare(a.file, a.rate)
-        frames = list(upload_frames(a.slot - 1, data, a.rate, a.name or Path(a.file).stem))
+        data, rate = prepare(a.file, a.rate, not a.no_normalise)
+        frames = list(upload_frames(a.slot - 1, data, rate, a.name or Path(a.file).stem))
         for i, (name, msg) in enumerate(frames):
             r = dev.ask(name, msg, timeout=3 if name != "WRITE" else 1.5)
             if r[0]:
                 raise SystemExit(f"{name}: {RC.get(r[0], r[0])}")
             print(f"\r{i + 1}/{len(frames)}", end="", flush=True)
-        print(f"\nMY {a.slot}: {len(data)} B at {a.rate} Hz ({len(data) / a.rate:.2f} s)")
+        print(f"\nMY {a.slot}: {len(data)} B at {rate} Hz ({len(data) / rate:.2f} s)")
 
 
 if __name__ == "__main__":

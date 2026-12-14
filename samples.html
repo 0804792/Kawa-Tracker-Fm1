@@ -73,6 +73,7 @@ select, input[type=text] {
 }
 input[type=text] { font-family: var(--mono); text-transform: uppercase; letter-spacing: .04em; }
 label { display: grid; gap: .25rem; font-size: .85rem; color: var(--muted); }
+label.chk { display: flex; align-items: center; gap: .5rem; }
 .row { display: flex; flex-wrap: wrap; gap: .7rem 1rem; align-items: center; }
 .note { color: var(--muted); font-size: .92rem; }
 
@@ -252,8 +253,8 @@ body.dragging .overlay { display: grid; }
   <details class="how">
     <summary>What happens to a sound, and how to use it</summary>
     <ul>
-      <li>It is mixed to <strong>mono</strong> and brought to <strong>22 050 Hz</strong> (or 11 025 Hz if you choose <em>Longer</em>: twice as long, duller). WAV files are read by this page, exactly as <code>install/kawa_samples.py</code> does; other formats are decoded by your browser.</li>
-      <li>The <strong>silence before the sound</strong> is removed, the sound is <strong>normalised</strong> to 95 %, cut to the slot (<strong>36 608 bytes</strong>: 1.66 s at 22 kHz, 3.3 s at 11 kHz) with a very short fade at the end, and stored as <strong>8-bit mu-law</strong>, like KAWA's own breaks. The waveform and <em>Play</em> show exactly that result.</li>
+      <li>It is mixed to <strong>mono</strong> and brought to the <strong>rate</strong> you choose: 22 050 Hz as a start, a lower one for a longer, duller sound, a higher one for a brighter, shorter one, or <em>Original</em> to keep the file's own rate. WAV files are read by this page, exactly as <code>install/kawa_samples.py</code> does; other formats are decoded by your browser.</li>
+      <li>The <strong>silence before the sound</strong> is removed, the sound is <strong>normalised</strong> to 95 % (unless you untick <em>Normalise</em>), resampled to the rate you choose (<strong>2 to 48 kHz</strong>, or the file's own), cut to the slot (<strong>36 608 bytes</strong>: 1.66 s at 22 kHz, 3.3 s at 11 kHz, 0.76 s at 48 kHz) with a very short fade at the end, and stored as <strong>8-bit mu-law</strong>, like KAWA's own breaks. The waveform and <em>Play</em> show exactly that result.</li>
       <li>Name: up to 11 characters (A-Z, 0-9, space and <code>_ - . ! + #</code>). It is what the FM-1 shows.</li>
       <li>On the FM-1: a track's <strong>SOUND</strong> page (<kbd>EDIT</kbd>), engine <strong>SAMPLE</strong>, <strong>SOURCE</strong> = <strong>MY 1</strong> to <strong>MY 4</strong>.</li>
       <li>The samples live in the FM-1's flash: they stay when it is switched off, and are not part of a project file.</li>
@@ -345,7 +346,7 @@ function renderSlots() {
             li.appendChild(el("span", "sname", "unknown"));
         } else if (st.used) {
             li.appendChild(el("span", "sname", st.name || "(no name)"));
-            li.appendChild(el("span", "smeta", st.seconds.toFixed(2) + " s · " + (st.rate / 1000).toFixed(st.rate === 11025 ? 3 : 2).replace(/\.?0+$/, "") + " kHz"));
+            li.appendChild(el("span", "smeta", st.seconds.toFixed(2) + " s · " + khz(st.rate)));
         } else {
             li.classList.add("empty");
             li.appendChild(el("span", "sname", "empty"));
@@ -453,12 +454,13 @@ function freeSlot() {
     const empty = all.filter(k => !(known(k) && known(k).used));
     return empty.length ? empty[0] : all.length ? all[0] : -1;
 }
+const khz = r => +(r / 1000).toFixed(3) + " kHz";
 function addFiles(files) {
     if (sending) { say($("summary"), "Wait for the transfer to end before adding sounds.", "keep"); return; }
     let skipped = 0;
     for (const f of Array.from(files)) {
         if (items.length >= MAX_ITEMS) { skipped++; continue; }
-        const it = { id: nextId++, file: f, fileName: f.name, name: K.nameFromFile(f.name), rate: K.RATE, slot: -1, src: null, ab: null,
+        const it = { id: nextId++, file: f, fileName: f.name, name: K.nameFromFile(f.name), rate: K.RATE, norm: true, slot: -1, src: null, ab: null,
                      prep: null, error: null, state: "loading", msg: "", msgCls: "", progress: 0, drawn: undefined };
         it.slot = freeSlot();
         items.push(it);
@@ -476,7 +478,7 @@ async function load(it) {
         const riff = h.length === 12 && String.fromCharCode(h[0], h[1], h[2], h[3]) === "RIFF" && String.fromCharCode(h[8], h[9], h[10], h[11]) === "WAVE";
         it.src = null;
         if (riff) { try { it.src = K.readWav(it.ab); } catch (e) { /* ADPCM, MP3 inside a WAV...: the browser may know it */ } }
-        if (!it.src) it.src = await K.decodeWithBrowser(it.ab, it.rate);
+        if (!it.src) it.src = await K.decodeWithBrowser(it.ab, it.rate || 44100);
         if (!it.src.wav) it.decodedAt = it.rate;
     } catch (e) {
         it.src = null;
@@ -491,8 +493,8 @@ async function load(it) {
 async function rebuild(it) {                                    // convert again: a new rate, or a device with other limits
     if (!it.src) return;
     try {
-        if (!it.src.wav && it.decodedAt !== it.rate) { it.state = "loading"; updateItem(it); it.src = await K.decodeWithBrowser(it.ab, it.rate); it.decodedAt = it.rate; }
-        it.prep = K.prepare(it.src, { rate: it.rate, cap: limits().cap });
+        if (!it.src.wav && it.decodedAt !== it.rate) { it.state = "loading"; updateItem(it); it.src = await K.decodeWithBrowser(it.ab, it.rate || 44100); it.decodedAt = it.rate; }
+        it.prep = K.prepare(it.src, it.rate === 0 ? { keepRate: true, normalise: it.norm, cap: limits().cap } : { rate: it.rate, normalise: it.norm, cap: limits().cap });
         it.error = null;
         if (it.prep.silent) it.error = new K.KawaError("silent");
         it.state = it.error ? "error" : "ready";
@@ -515,12 +517,13 @@ function buildItem(it) {
         '<div class="kept"><i></i></div><div class="keptnote"></div></div>' +
         '<div class="ctl"><label>Slot<select class="slot"></select></label>' +
         '<label>Name<input class="name" type="text" maxlength="11" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>' +
-        '<label>Length<select class="rate"></select></label>' +
+        '<label>Rate<select class="rate"></select></label>' +
+        '<label class="chk"><input type="checkbox" class="norm" checked> Normalise</label>' +
         '<div class="btns"><button type="button" class="play small"></button><button type="button" class="rm small danger">Remove</button></div></div></div>' +
         '<div class="bar" hidden><i></i></div><div class="imsg" role="status" aria-live="polite"></div>';
     const q = s => li.querySelector(s);
     it.el = { li, fname: q(".fname"), state: q(".state"), canvas: q(".wave"), info: q(".info"), kept: q(".kept i"), keptnote: q(".keptnote"),
-              slot: q("select.slot"), name: q("input.name"), rate: q("select.rate"), play: q(".play"), rm: q(".rm"), bar: q(".bar"), barfill: q(".bar i"), msg: q(".imsg") };
+              slot: q("select.slot"), name: q("input.name"), rate: q("select.rate"), norm: q("input.norm"), play: q(".play"), rm: q(".rm"), bar: q(".bar"), barfill: q(".bar i"), msg: q(".imsg") };
     it.el.fname.textContent = it.fileName;
     it.el.slot.onchange = () => { setSlot(it, +it.el.slot.value); };
     it.el.name.value = it.name;
@@ -531,6 +534,7 @@ function buildItem(it) {
     };
     it.el.name.onblur = () => { it.name = K.cleanName(it.el.name.value) || "SAMPLE"; it.el.name.value = it.name; renderSlots(); };
     it.el.rate.onchange = () => { it.rate = +it.el.rate.value; changed(it); rebuild(it); };
+    it.el.norm.onchange = () => { it.norm = it.el.norm.checked; changed(it); rebuild(it); };
     it.el.play.onclick = () => togglePlay(it);
     it.el.rm.onclick = () => removeItem(it);
     $("items").appendChild(li);
@@ -569,9 +573,13 @@ function updateItem(it) {
     // the length choice
     const r1 = Math.min(lim.cap, K.CAP);
     e.rate.textContent = "";
-    [[22050, "Normal: 22 kHz, up to " + (r1 / 22050).toFixed(2) + " s"], [11025, "Longer: 11 kHz, up to " + (r1 / 11025).toFixed(1) + " s, duller"]].forEach(([v, t]) => {
-        const o = el("option", "", t); o.value = String(v); e.rate.appendChild(o);
+    [[0, "Original: the file's own rate"], [48000, null], [44100, null], [32000, null], [22050, "Normal"], [16000, null],
+     [11025, "Longer"], [8000, null], [4000, null]].forEach(([v, t]) => {
+        const o = el("option", "", v === 0 ? t : khz(v) + ", up to " + (r1 / v).toFixed(2) + " s" + (t ? " (" + t.toLowerCase() + ")" : ""));
+        o.value = String(v); e.rate.appendChild(o);
     });
+    e.norm.checked = it.norm;
+    e.norm.disabled = sending || it.state === "loading";
     e.rate.value = String(it.rate);
     const busy = sending;
     e.slot.disabled = e.name.disabled = e.rate.disabled = e.rm.disabled = busy || it.state === "loading";
@@ -581,7 +589,8 @@ function updateItem(it) {
     e.rm.setAttribute("aria-label", "Remove " + it.fileName);
     e.name.setAttribute("aria-label", "Name of " + it.fileName + " on the FM-1, 11 characters at most");
     e.slot.setAttribute("aria-label", "Slot for " + it.fileName);
-    e.rate.setAttribute("aria-label", "Length of " + it.fileName);
+    e.rate.setAttribute("aria-label", "Sample rate of " + it.fileName);
+    e.norm.setAttribute("aria-label", "Normalise " + it.fileName);
     // what the conversion made
     const p = it.prep;
     e.info.textContent = "";
@@ -592,7 +601,7 @@ function updateItem(it) {
         const add = (v, k) => { const s = el("span"); s.appendChild(el("b", "", v)); if (k) s.appendChild(document.createTextNode(" " + k)); e.info.appendChild(s); };
         add(secs(p.data.length, p.rate) + " s");
         add(p.data.length + " bytes");
-        add((p.rate / 1000).toFixed(p.rate === 11025 ? 3 : 2).replace(/\.?0+$/, "") + " kHz", "8-bit mu-law, mono");
+        add(khz(p.rate), "8-bit mu-law, mono");
         const tot = p.total || 1;
         e.kept.style.left = (100 * p.start / tot) + "%";
         e.kept.style.width = Math.max(1, 100 * p.kept / tot) + "%";

@@ -209,15 +209,17 @@ static uint32_t xr(uint32_t *s)
 }
 static uint32_t rnd(uint32_t n) { return n ? (xr(&rnd_main) >> 8) % n : 0u; }
 
-/* ---- user samples: four slots in flash (9 sectors each from USR_AT, kawa_edit.c), 8-bit mu-law, 22050 or
- * 11025 Hz. A slot: its header in the first 256 bytes (written last, after its CRC is checked), the sound from
+/* ---- user samples: up to NUSR entries in flash (whole sectors from USR_AT, kawa_edit.c; kawa_sysex.c), 8-bit mu-law,
+ * any rate from USR_RATE_MIN to USR_RATE_MAX. An entry: its header in the first 256 bytes (written last, after its CRC is checked), the sound from
  * USR_DATA. The audio interrupt reads them where they are (memory-mapped flash, as Felucca's samples) */
 #define USR_SIZE 0x9000u                        /* 36 KiB a slot */
 #define USR_DATA 0x100u
 #define USR_CAP (USR_SIZE - USR_DATA)           /* 36608 B of sound: 1.66 s at 22 kHz, 3.3 s at 11 kHz */
 #define USR_MAGIC 0x504D534Bu                   /* "KSMP" */
+#define USR_RATE_MIN 2000u                      /* a sample's own rate, in Hz: any from here to the next (kawa_snd.c plays it at */
+#define USR_RATE_MAX 48000u                     /* rate / 44100; the Q16 maths holds below 65536) */
 typedef struct {
-    uint32_t magic, len, rate;                  /* len in samples; rate 22050 or 11025 */
+    uint32_t magic, len, rate;                  /* len in samples; rate in Hz, USR_RATE_MIN to USR_RATE_MAX */
     char name[12];
     uint32_t crc, rsv[2];                       /* crc: CRC-32 (zlib's) of the len bytes of sound */
 } usr_hdr_t;

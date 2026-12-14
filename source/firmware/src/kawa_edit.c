@@ -1157,7 +1157,7 @@ static int prj_load(uint32_t k)
 }
 
 /* ---- the user samples. In the emulator they come in by drag and drop (web/wasm_host.c: decoded,
- * mono, 22050 or 11025 Hz, 8-bit mu-law as the breaks). On the FM-1 the slots stay empty until the
+ * mono, 22050 or 11025 Hz from the page, 8-bit mu-law as the breaks). On the FM-1 the slots stay empty until the
  * transfer over USB comes (their place in flash is kept: USR_AT) */
 #if defined(DINGHY_HOST) || defined(KAWA_WASM)
 #define NUSR_MEM 4u                            /* the emulator's drag and drop fills the first four, one slot's worth each */
@@ -1175,7 +1175,7 @@ static void usr_put(uint32_t k, const uint8_t *d, uint32_t len, uint32_t rate, c
 
     usr_hdr[k].magic = USR_MAGIC;
     usr_hdr[k].len = len;
-    usr_hdr[k].rate = rate == 11025u ? 11025u : 22050u;
+    usr_hdr[k].rate = rate < USR_RATE_MIN ? USR_RATE_MIN : rate > USR_RATE_MAX ? USR_RATE_MAX : rate;
     for (i = 0; i < 11u && name && name[i]; i++)
         usr_hdr[k].name[i] = name[i] >= 'a' && name[i] <= 'z' ? (char)(name[i] - 32) : name[i];
     usr_hdr[k].name[i] = 0;

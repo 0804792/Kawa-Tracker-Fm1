@@ -6,8 +6,9 @@
  * MockFm1 is kawa_sysex.c, port for port, written from the C code and not from the page under test: usb.c's SysEx intake
  * (status bytes abort a frame, 640 bytes at most), app_sysex (the decoder holds 300 bytes), kw_handle (INFO, BEGIN,
  * WRITE, END, ERASE, LIST with their codes), the session and its 10 s timeout, a NOR flash (programming only clears
- * bits; a program over unerased bytes is recorded as a violation) with the four slots of 36 KiB, the header written
- * last after the CRC of what reached the flash. It records every refusal it gives (`refusals`) and everything a correct
+ * bits; a program over unerased bytes is recorded as a violation) with the sample area of 37 sectors, entries of any
+ * number of sectors found by their headers (first fit, no directory), the header written last after the CRC of what
+ * reached the flash. It records every refusal it gives (`refusals`) and everything a correct
  * client never causes (`violations`). Faults (option `faults`): dropReply / dropRequest / dupReply [{cmd, nth}],
  * muteAfter / disconnectAfter {cmd, count}, corrupt {cmd, nth, index}, failProg / failErase (the n-th call).
  * MockMidi has the shape of Web MIDI: MIDIAccess {inputs, outputs, onstatechange}, ports {id, name, state, connection,
@@ -24,8 +25,11 @@ const defer = fn => (typeof setImmediate === "function" ? setImmediate(fn) : set
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /* kawa_sysex.c, port for port (and usb.c's SysEx intake). Constants as kawa_core.c. */
-const NUSR = 4, USR_SIZE = 0x9000, USR_DATA = 0x100, USR_CAP = USR_SIZE - USR_DATA, USR_MAGIC = 0x504D534B;
-const OK = 0, EARGS = 1, EBUSY = 2, EFLASH = 3, ECRC = 4, ESTATE = 5;
+const NUSR = 16, USR_SIZE = 0x9000, USR_DATA = 0x100, USR_CAP = USR_SIZE - USR_DATA, USR_MAGIC = 0x504D534B;
+const USR_SEC = 0x1000, USR_NS = 37, USR_LEGACY_NS = USR_SIZE / USR_SEC, HDR = 36;
+const USR_RATE_MIN = 2000, USR_RATE_MAX = 48000;
+const usrCapn = ns => ns * USR_SEC - USR_DATA;         // bytes of sound in ns sectors
+const OK = 0, EARGS = 1, EBUSY = 2, EFLASH = 3, ECRC = 4, ESTATE = 5, EFULL = 6;
 
 function cPack7(inp, n) {                              // kw_pack7
     const out = [];
@@ -54,11 +58,11 @@ function cCrc(u8) {                                    // zlib's CRC-32, bit by 
 
 class MockFm1 {
     constructor(o = {}) {
-        this.o = Object.assign({ version: "0.4", playing: false, nusr: NUSR, capReported: USR_CAP, faults: {}, silentToKawa: false,
+        this.o = Object.assign({ version: "0.4", playing: false, nusr: NUSR, capReported: USR_CAP, proto: 2, faults: {}, silentToKawa: false,
                                  infoMagic: "KAWA", chunk: 0, noise: false }, o);
-        this.flash = new Uint8Array(NUSR * USR_SIZE).fill(0xFF);       // [STORE .. ] the four slots, NOR
+        this.flash = new Uint8Array(USR_NS * USR_SEC).fill(0xFF);      // [USR_AT .. STORE_HI) the sample area, NOR
         this.ms = 0;                                    // fm1_ms (tick() moves it)
-        this.slot = 0xFF; this.next = 0; this.kwMs = 0; this.lastRc = 0;
+        this.slot = 0xFF; this.next = 0; this.kwMs = 0; this.lastRc = 0; this.kwSec = 0; this.kwNs = 0;
         this.audioHold = 0; this.smpKill = 0; this.sqPlay = this.o.playing ? 1 : 0;
         this.refusals = [];                             // [{cmd, rc, why}]: every non-zero code it gave
         this.violations = [];                           // what a correct client never causes
@@ -95,25 +99,44 @@ class MockFm1 {
         return 0;
     }
     kwRead(off, n) { return this.flash.slice(off, off + n); }
-    slotAt(k) { return k * USR_SIZE; }
+    slotAt(k) { return this.usrSec[k] * USR_SEC; }
     hdrOf(b) {
         const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
         return { magic: dv.getUint32(0, true), len: dv.getUint32(4, true), rate: dv.getUint32(8, true), name: b.slice(12, 24),
-                 crc: dv.getUint32(24, true), raw: b };
+                 crc: dv.getUint32(24, true), rsv0: dv.getUint32(28, true), rsv1: dv.getUint32(32, true), raw: b };
     }
-    usrCheck(k, h) {                                    // a slot's header and its sound agree
-        if (h.magic !== USR_MAGIC || h.len < 64 || h.len > USR_CAP || (h.rate !== 22050 && h.rate !== 11025)) return false;
-        return cCrc(this.flash.subarray(this.slotAt(k) + USR_DATA, this.slotAt(k) + USR_DATA + h.len)) === h.crc;
+    usrCheck(at, ns, h) {                               // a header and the sound after it agree
+        if (h.magic !== USR_MAGIC || h.len < 64 || h.len > usrCapn(ns) || h.rate < USR_RATE_MIN || h.rate > USR_RATE_MAX) return false;
+        return cCrc(this.flash.subarray(at + USR_DATA, at + USR_DATA + h.len)) === h.crc;
     }
-    boot() {                                            // usr_boot: the slots that hold a sound
+    usrAlloc(k, ns) {                                   // the first run of ns free sectors (k's own count as free); 0xFF: none
+        const used = new Array(USR_NS).fill(0);
+        for (let e = 0; e < NUSR; e++) if (e !== k) for (let i = 0; i < this.usrNs[e]; i++) used[this.usrSec[e] + i] = 1;
+        let run = 0;
+        for (let i = 0; i < USR_NS; i++) {
+            run = used[i] ? 0 : run + 1;
+            if (run === ns) return i + 1 - ns;
+        }
+        return 0xFF;
+    }
+    boot() {                                            // usr_boot: the entries (their headers; no directory)
         this.usrData = new Array(NUSR).fill(null);
         this.usrHdr = new Array(NUSR).fill(null);
-        for (let k = 0; k < NUSR; k++) {
-            const h = this.hdrOf(this.kwRead(this.slotAt(k), 36));
-            if (!this.usrCheck(k, h)) continue;
+        this.usrSec = new Array(NUSR).fill(0);
+        this.usrNs = new Array(NUSR).fill(0);
+        let s = 0;
+        while (s < USR_NS) {
+            const at = s * USR_SEC, h = this.hdrOf(this.kwRead(at, HDR));
+            let ns = USR_LEGACY_NS, id = Math.floor(s / USR_LEGACY_NS), ok = false;
+            if (h.magic === USR_MAGIC) {
+                if (h.rsv0) { ns = h.rsv0; id = h.rsv1 - 1; ok = h.rsv1 >= 1 && h.rsv1 <= NUSR; }
+                else ok = s % USR_LEGACY_NS === 0 && id < NUSR;
+                ok = ok && ns <= USR_NS - s && !this.usrNs[id] && this.usrCheck(at, ns, h);
+            }
+            if (!ok) { s++; continue; }
             h.name[11] = 0;
-            this.usrHdr[k] = h;
-            this.usrData[k] = true;
+            this.usrHdr[id] = h; this.usrSec[id] = s; this.usrNs[id] = ns; this.usrData[id] = true;
+            s += ns;
         }
         this.slot = 0xFF; this.audioHold = 0;
     }
@@ -156,27 +179,37 @@ class MockFm1 {
             for (let i = 0; i < 4; i++) r[1 + i] = M.charCodeAt(i);
             for (let i = 0; i < 4; i++) r[5 + i] = V.charCodeAt(i);
             r[9] = this.o.nusr; r[10] = this.o.capReported & 255; r[11] = (this.o.capReported >> 8) & 255; r[12] = (this.o.capReported >> 16) & 255;
-            this.reply(cmd, r, 13);
+            r[13] = USR_NS;
+            r[14] = (USR_NS - this.usrNs.reduce((x, y) => x + y, 0)) & 255;
+            r[15] = this.o.proto;
+            this.reply(cmd, r, 16);
             return;
         }
         case 2: {
-            if (n !== 1) { rc(EARGS, "BEGIN length"); break; }
+            const ns = n === 2 ? a[1] : USR_LEGACY_NS;
+            if ((n !== 1 && n !== 2) || ns < 1 || ns > USR_NS) { rc(EARGS, "BEGIN arguments"); break; }
             if (this.slot !== 0xFF && this.slot !== k) this.endSession();
             const t = this.takeSlot(k);
             if (t) { rc(t, "take_slot"); break; }
-            if (this.kwErase(this.slotAt(k))) { rc(EFLASH, "erase header"); this.endSession(); break; }   // the header first: empty
-            this.slot = k; this.next = 0;
+            if (this.usrNs[k]) {                        // an upload replaces the entry: its header goes first
+                if (this.kwErase(this.slotAt(k))) { rc(EFLASH, "erase header"); this.endSession(); break; }
+                this.usrNs[k] = 0;
+            }
+            const at = this.usrAlloc(k, ns);
+            if (at === 0xFF) { rc(EFULL, "no room"); this.endSession(); break; }
+            if (this.kwErase(at * USR_SEC)) { rc(EFLASH, "erase header"); this.endSession(); break; }   // the new header's sector: empty
+            this.slot = k; this.kwSec = at; this.kwNs = ns; this.next = 0;
             break;
         }
         case 3: {
             const off = n >= 4 ? (a[1] | a[2] << 8 | a[3] << 16) >>> 0 : 0xFFFFFFFF, len = (n - 4) >>> 0;
             r[2] = n >= 4 ? a[1] : 0; r[3] = n >= 4 ? a[2] : 0; r[4] = n >= 4 ? a[3] : 0;
-            if (n < 5 || len > 256 || (off & 0xFF) || off + len > USR_CAP) { rc(EARGS, "WRITE arguments"); this.reply(cmd, r, 5); return; }
+            if (n < 5 || len > 256 || (off & 0xFF) || off + len > (this.slot !== 0xFF ? usrCapn(this.kwNs) : USR_CAP)) { rc(EARGS, "WRITE arguments"); this.reply(cmd, r, 5); return; }
             if (k !== this.slot) { rc(ESTATE, "WRITE without session"); this.reply(cmd, r, 5); return; }
             if (off + 256 === this.next) { r[0] = this.lastRc; this.reply(cmd, r, 5); return; }   // the same frame again
             if (off !== this.next) { rc(ESTATE, "WRITE out of order"); this.reply(cmd, r, 5); return; }
-            const at = this.slotAt(k) + USR_DATA + off;
-            if (((at & 0xFFF) === 0 || off === 0) && (at & ~0xFFF) !== this.slotAt(k) && this.kwErase(at & ~0xFFF)) rc(EFLASH, "erase sector");
+            const base = this.kwSec * USR_SEC, at = base + USR_DATA + off;
+            if (((at & 0xFFF) === 0 || off === 0) && (at & ~0xFFF) !== base && this.kwErase(at & ~0xFFF)) rc(EFLASH, "erase sector");
             else if (this.kwProg(at, a.subarray(4, 4 + len))) rc(EFLASH, "program");
             if (r[0] === OK) this.next = off + 256;
             this.lastRc = r[0];
@@ -188,11 +221,14 @@ class MockFm1 {
             if (k !== this.slot) { rc(ESTATE, "END without session"); break; }
             const h = this.hdrOf(Uint8Array.from(a.subarray(1, 37)));
             h.name[11] = 0; h.raw.set(h.name, 12);
-            if (h.len > this.next || !this.usrCheck(k, h)) { rc(ECRC, "END header/CRC"); this.endSession(); break; }
-            const back = this.kwProg(this.slotAt(k), h.raw);
-            const rb = this.kwRead(this.slotAt(k), 36);
+            const dvh = new DataView(h.raw.buffer, h.raw.byteOffset, h.raw.byteLength);
+            dvh.setUint32(28, this.kwNs, true); dvh.setUint32(32, k + 1, true);   // where it lies is the firmware's to say
+            const hh = this.hdrOf(h.raw), base = this.kwSec * USR_SEC;
+            if (hh.len > this.next || !this.usrCheck(base, this.kwNs, hh)) { rc(ECRC, "END header/CRC"); this.endSession(); break; }
+            const back = this.kwProg(base, h.raw);
+            const rb = this.kwRead(base, 36);
             if (back || rb.length !== h.raw.length || rb.some((x, i) => x !== h.raw[i])) { rc(EFLASH, "header"); this.endSession(); break; }
-            this.usrHdr[k] = this.hdrOf(rb); this.usrData[k] = true;
+            this.usrHdr[k] = this.hdrOf(rb); this.usrSec[k] = this.kwSec; this.usrNs[k] = this.kwNs; this.usrData[k] = true;
             this.endSession();
             this.toasts++;
             break;
@@ -201,20 +237,28 @@ class MockFm1 {
             if (n !== 1) { rc(EARGS, "ERASE length"); break; }
             const t = this.takeSlot(k);
             if (t) { rc(t, "take_slot"); break; }
-            for (let i = 0; i < USR_SIZE; i += 0x1000) if (this.kwErase(this.slotAt(k) + i)) { rc(EFLASH, "erase"); break; }
+            if (this.usrNs[k]) {                        // its header goes: the sectors are free
+                if (this.kwErase(this.slotAt(k))) rc(EFLASH, "erase"); else this.usrNs[k] = 0;
+            }
             this.endSession();
             break;
         }
-        case 6:
-            for (let i = 0; i < NUSR; i++) {
-                const q = 1 + i * 18, used = this.usrData[i] ? 1 : 0, h = this.usrHdr[i];
+        case 6: {
+            const first = n ? a[0] : 0;
+            if (n > 1 || first >= this.o.nusr) { rc(EARGS, "LIST arguments"); break; }
+            const cnt = Math.min(4, NUSR - first);
+            r[1] = first; r[2] = cnt;
+            for (let i = 0; i < cnt; i++) {
+                const q = 3 + i * 20, e = first + i, used = this.usrData[e] ? 1 : 0, h = this.usrHdr[e];
                 r[q] = used;
                 r[q + 1] = used ? h.rate & 255 : 0; r[q + 2] = used ? (h.rate >> 8) & 255 : 0;
                 r[q + 3] = used ? h.len & 255 : 0; r[q + 4] = used ? (h.len >> 8) & 255 : 0; r[q + 5] = used ? (h.len >> 16) & 255 : 0;
                 for (let j = 0; j < 12; j++) r[q + 6 + j] = used ? h.name[j] : 0;
+                r[q + 18] = this.usrNs[e]; r[q + 19] = this.usrSec[e];
             }
-            this.reply(cmd, r, 1 + NUSR * 18);
+            this.reply(cmd, r, 3 + cnt * 20);
             return;
+        }
         default:
             rc(EARGS, "unknown command " + cmd);
             break;
@@ -340,5 +384,5 @@ class MockMidi {
     }
 }
 
-return { MockFm1, MockMidi, NUSR, USR_SIZE, USR_DATA, USR_CAP, USR_MAGIC, OK, EARGS, EBUSY, EFLASH, ECRC, ESTATE, cPack7, cUnpack7, cCrc };
+return { MockFm1, MockMidi, NUSR, USR_SIZE, USR_DATA, USR_CAP, USR_MAGIC, USR_SEC, USR_NS, OK, EARGS, EBUSY, EFLASH, ECRC, ESTATE, EFULL, cPack7, cUnpack7, cCrc };
 });

@@ -138,9 +138,9 @@ elif op == "prepare":
     out["cases"] = []
     for c in req["cases"]:
         try:
-            data = ks.prepare(c["path"], c["rate"])
-            fr = [[n, m.hex()] for n, m in ks.upload_frames(c["slot"], data, c["rate"], c["name"])]
-            out["cases"].append({"ok": True, "data": data.hex(), "frames": fr})
+            data, rate = ks.prepare(c["path"], c["rate"], c.get("norm", True))
+            fr = [[n, m.hex()] for n, m in ks.upload_frames(c["slot"], data, rate, c["name"])]
+            out["cases"].append({"ok": True, "data": data.hex(), "frames": fr, "rate": rate})
         except SystemExit as e:
             out["cases"].append({"ok": False, "err": str(e)})
 elif op == "mulaw":
@@ -251,7 +251,7 @@ test("the decode table is the firmware's BRK_ULAW (firmware/gen/kawa_breaks.h)",
 const R = 22050;
 const CASES = (() => {
     const c = [];
-    const add = (name, wav, o = {}) => c.push({ name, wav, rate: o.rate || R, cut: o.cut, silent: o.silent, err: o.err, near: o.near });
+    const add = (name, wav, o = {}) => c.push({ name, wav, rate: o.rate === undefined ? R : o.rate, norm: o.norm, cut: o.cut, silent: o.silent, err: o.err, near: o.near });
     add("mono 22.05 kHz 16-bit, 1 s tone", { rate: R, chans: [tone(R, 1, 440)] }, { cut: false });
     add("mono 22.05 kHz, 3 s: cut at the slot (no resampling)", { rate: R, chans: [tone(R, 3, 330, 0.7, 0.2)] }, { cut: true });
     add("mono 44.1 kHz, 3.5 s: cut (boxcar k=2 + interpolation)", { rate: 44100, chans: [tone(44100, 3.5, 220, 0.7, 0.2)] }, { cut: true });
@@ -294,6 +294,14 @@ const CASES = (() => {
     add("mono 44.1 kHz, 4 s, to 11.025 kHz (3.3 s slot)", { rate: 44100, chans: [tone(44100, 4, 300, 0.8, 0.2)] }, { rate: 11025, cut: true });
     add("mono 22.05 kHz, 1 s, to 11.025 kHz", { rate: R, chans: [tone(R, 1, 300, 0.8, 1)] }, { rate: 11025, cut: false });
     add("mono 48 kHz, 1 s, to 11.025 kHz (k=4)", { rate: 48000, chans: [tone(48000, 1, 300, 0.8, 1)] }, { rate: 11025, cut: false });
+    add("any rate: mono 44.1 kHz to 16 kHz", { rate: 44100, chans: [tone(44100, 1, 300, 0.8, 1)] }, { rate: 16000, cut: false });
+    add("any rate: mono 22.05 kHz to 48 kHz (up x2.18)", { rate: R, chans: [tone(R, 0.5, 300, 0.8, 1)] }, { rate: 48000, cut: false });
+    add("any rate: mono 48 kHz to 3 kHz (k=16)", { rate: 48000, chans: [tone(48000, 1, 200, 0.8, 1)] }, { rate: 3000, cut: false, near: 1 });
+    add("keep the original rate: mono 32 kHz", { rate: 32000, chans: [tone(32000, 0.5, 440, 0.8, 1)] }, { rate: 0, cut: false });
+    add("keep the original rate: mono 8 kHz, 2 s", { rate: 8000, chans: [tone(8000, 2, 220, 0.8, 1)] }, { rate: 0, cut: false });
+    add("keep the original rate: 96 kHz goes to 48 kHz", { rate: 96000, chans: [tone(96000, 0.3, 440, 0.8, 1)] }, { rate: 0, cut: false, near: 1 });
+    add("normalise off: quiet mono 22.05 kHz", { rate: R, chans: [tone(R, 1, 440, 0.1, 1)] }, { norm: false, cut: false });
+    add("normalise off, keep rate: quiet 44.1 kHz", { rate: 44100, chans: [tone(44100, 0.5, 440, 0.2, 1)] }, { rate: 0, norm: false, cut: false });
     add("ADPCM (format 2): not read", { rate: R, tag: 2, chans: [tone(R, 0.5, 440)] }, { err: "decode" });
     return c;
 })();
@@ -303,12 +311,12 @@ test("the conversion on generated WAV files: the sound bytes and every SysEx fra
     try {
         const files = CASES.map((c, i) => { const f = path.join(dir, `c${i}.wav`); fs.writeFileSync(f, makeWav(c.wav)); return f; });
         const slot = 2, name = "TEST SOUND";
-        const p = py({ op: "prepare", cases: CASES.map((c, i) => ({ path: files[i], rate: c.rate, slot, name })) });
+        const p = py({ op: "prepare", cases: CASES.map((c, i) => ({ path: files[i], rate: c.rate, norm: c.norm, slot, name })) });
         let identical = 0;
         CASES.forEach((c, i) => {
             const want = p.cases[i], label = c.name;
             let js = null, err = null;
-            try { js = K.prepare(K.readWav(fs.readFileSync(files[i])), { rate: c.rate }); } catch (e) { err = e; }
+            try { js = K.prepare(K.readWav(fs.readFileSync(files[i])), c.rate === 0 ? { keepRate: true, normalise: c.norm !== false } : { rate: c.rate, normalise: c.norm !== false }); } catch (e) { err = e; }
             if (c.err) {
                 assert.ok(!want.ok, `${label}: the Python tool should refuse (${want.ok ? "it did not" : want.err})`);
                 assert.ok(err instanceof K.KawaError && err.code === c.err, `${label}: expected ${c.err}, got ${err && err.code}`);
@@ -334,7 +342,8 @@ test("the conversion on generated WAV files: the sound bytes and every SysEx fra
             if (c.silent && /^(silence|stereo 22\.05 kHz, opposite)/.test(label)) assert.ok(ref.every(b => b === 0x80), label + ": exact silence is all 0x80");
             if (c.silent && /^near silence/.test(label)) assert.ok(ref.some(b => b !== 0x80), label + ": the Python tool amplifies the noise floor (the page refuses it)");
             if (c.near) return;
-            const mine = K.uploadFrames(slot, data, c.rate, name);
+            assert.equal(js.rate, want.rate, label + ": the rate");
+            const mine = K.uploadFrames(slot, data, js.rate, name);
             assert.equal(mine.length, want.frames.length, label + ": frame count");
             mine.forEach((f, j) => {
                 assert.equal(f.name, want.frames[j][0], `${label}: frame ${j} kind`);
@@ -377,6 +386,20 @@ test("names: what the FM-1 can show, 11 characters at most", () => {
     assert.equal(h[23], 0, "the 12th byte of the name is always 0");
 });
 
+test("options: normalise off keeps the level; keep-original-rate keeps the file's rate (or the nearest the FM-1 takes)", () => {
+    const quiet = () => K.fromChannels([tone(32000, 1, 440, 0.1)], 32000);
+    const loud = K.prepare(quiet(), { rate: 32000 }), same = K.prepare(quiet(), { rate: 32000, normalise: false });
+    const top = d => Math.max(...Array.from(d.subarray(100, 3000), b => Math.abs(b - 128)));
+    assert.ok(top(loud.data) > top(same.data) + 20, "normalised is louder than as recorded");
+    const keep = K.prepare(quiet(), { keepRate: true });
+    assert.equal(keep.rate, 32000);
+    assert.equal(keep.total, 32000, "not resampled: one sample for each sample");
+    assert.equal(K.prepare(K.fromChannels([tone(96000, 1, 440)], 96000), { keepRate: true }).rate, 48000);
+    assert.equal(K.prepare(K.fromChannels([tone(1000, 1, 100)], 1000), { keepRate: true }).rate, 2000);
+    assert.equal(K.sectorsFor(K.CAP), 9, "a full old slot is nine sectors");
+    assert.equal(K.sectorsFor(1), 1);
+});
+
 test("the sizes: at most the slot, never less than 64, a cut sound is flagged, the end fades to nothing", () => {
     const long = K.prepare(K.fromChannels([tone(44100, 6, 440, 0.7, 0.1)], 44100));
     assert.equal(long.data.length, K.CAP);
@@ -391,7 +414,14 @@ test("the sizes: at most the slot, never less than 64, a cut sound is flagged, t
     assert.equal(slow.rate, 11025);
     assert.throws(() => K.prepare(K.fromChannels([new Float64Array(10)], 22050)), e => e.code === "short");
     assert.throws(() => K.prepare(K.fromChannels([new Float64Array(0)], 22050)), e => e.code === "short");
-    assert.throws(() => K.prepare(K.fromChannels([tone(22050, 1, 440)], 22050), { rate: 44100 }), e => e.code === "badargs");
+    assert.throws(() => K.prepare(K.fromChannels([tone(22050, 1, 440)], 22050), { rate: 49000 }), e => e.code === "badargs");
+    assert.throws(() => K.prepare(K.fromChannels([tone(22050, 1, 440)], 22050), { rate: 1999 }), e => e.code === "badargs");
+    // any rate from 2000 to 48000 Hz
+    for (const r of [2000, 8000, 16000, 32000, 44100, 48000]) {
+        const q = K.prepare(K.fromChannels([tone(22050, 1, 440)], 22050), { rate: r });
+        assert.equal(q.rate, r);
+        assert.ok(q.data.length >= 64);
+    }
     const small = K.prepare(K.fromChannels([tone(22050, 2, 440)], 22050), { cap: 10000 });   // a device with smaller slots
     assert.equal(small.data.length, 10000);
     assert.ok(small.cut);
@@ -451,7 +481,7 @@ test("MockFm1 is the firmware's parser: hand-made bad frames are refused as kawa
     // BEGIN: wrong length, slot out of range, good
     assert.equal(send(2, []).body[0], EARGS);
     assert.equal(send(2, [0, 0]).body[0], EARGS);
-    assert.equal(send(2, [4]).body[0], EARGS);
+    assert.equal(send(2, [16]).body[0], EARGS);
     assert.equal(send(2, [0]).body[0], OK);
     // WRITE: off not a multiple of 256, data longer than 256, no data, past the slot, out of order, wrong slot
     assert.equal(send(3, [0, 1, 0, 0, ...d256.slice(0, 10)]).body[0], EARGS);
@@ -486,7 +516,7 @@ test("MockFm1 is the firmware's parser: hand-made bad frames are refused as kawa
     assert.equal(dev.slotName(0), "T");
     assert.deepEqual(Array.from(dev.slotSound(0)), d256);
     // a header too short (len < 64), a bad rate, a bad magic: refused
-    for (const mod of [dv => dv.setUint32(4, 63, true), dv => dv.setUint32(8, 44100, true), dv => dv.setUint32(0, 1, true)]) {
+    for (const mod of [dv => dv.setUint32(4, 63, true), dv => dv.setUint32(8, 49000, true), dv => dv.setUint32(8, 1000, true), dv => dv.setUint32(0, 1, true)]) {
         send(2, [1]); send(3, [1, 0, 0, 0, ...d256]);
         const h = Uint8Array.from(K.header(sound, 22050, "X")); mod(new DataView(h.buffer));
         assert.equal(send(4, [1, ...h]).body[0], ECRC);
@@ -526,9 +556,10 @@ test("success: INFO, BEGIN, 143 WRITEs, END; the sound is in the slot, the frame
     const data = K.prepare(K.fromChannels([tone(44100, 3, 330, 0.7, 0.3)], 44100)).data;   // cut to the whole slot
     assert.equal(data.length, K.CAP);
     await withFm1({}, async (fm1, b) => {
-        assert.deepEqual(fm1.info, { version: "0.4", slots: 4, cap: K.CAP });
+        assert.deepEqual(fm1.info, { version: "0.4", slots: 16, cap: K.CAP, sectors: 37, free: 37, proto: 2 });
         const empty = await fm1.list();
-        assert.deepEqual(empty.map(s => s.used), [false, false, false, false]);
+        assert.equal(empty.length, 16);
+        assert.deepEqual(empty.slice(0, 4).map(s => s.used), [false, false, false, false]);
         const prog = [];
         const r = await fm1.send(1, data, 22050, "KICK", { onProgress: (s, t) => prog.push([s, t]) });
         assert.deepEqual(r, { slot: 1, bytes: K.CAP, rate: 22050, frames: 145, retries: 0 });
@@ -557,7 +588,7 @@ test("success: INFO, BEGIN, 143 WRITEs, END; the sound is in the slot, the frame
         assert.equal(writes.length, 143);
         // and LIST says so
         const l = await fm1.list();
-        assert.deepEqual(l[1], { slot: 1, used: true, rate: 22050, len: K.CAP, name: "KICK", seconds: K.CAP / 22050 });
+        assert.deepEqual(l[1], { slot: 1, used: true, rate: 22050, len: K.CAP, name: "KICK", seconds: K.CAP / 22050, sectors: 9, sector: 0 });
         assert.equal(l[0].used, false);
         // the device never saw a frame the firmware would refuse, nor a status byte >= 0x80 inside a frame
         for (const s of b.dev.seen) assert.ok(s.frame.subarray(1, -1).every(x => x < 0x80));
@@ -596,8 +627,8 @@ test("several sounds at once, MY 1..4, and a second round replaces them; the old
         assert.deepEqual(done, ["s0", "d0", "s1", "d1", "s2", "d2", "s3", "d3"]);
         noBad(b.dev);
         const l = await fm1.list();
-        assert.deepEqual(l.map(s => s.name), ["KICK", "SNARE", "HAT", "LONG"]);
-        assert.deepEqual(l.map(s => s.len), jobs.map(j => j.data.length));
+        assert.deepEqual(l.slice(0, 4).map(s => s.name), ["KICK", "SNARE", "HAT", "LONG"]);
+        assert.deepEqual(l.slice(0, 4).map(s => s.len), jobs.map(j => j.data.length));
         jobs.forEach((j, i) => assert.deepEqual(Array.from(b.dev.slotSound(i)), Array.from(j.data), "slot " + i));
         // replace MY 2 with a new sound
         const again = sound(0.5, 22050, 1234);
@@ -938,11 +969,12 @@ test("nothing is sent that the firmware would refuse: the slot, the size, the ra
     await withFm1({}, async (fm1, b) => {
         const base = b.dev.seen.length;
         await rejects(fm1.send(-1, good, 22050, "X"), "badslot");
-        await rejects(fm1.send(4, good, 22050, "X"), "badslot");
+        await rejects(fm1.send(4, good, 22050, "X"), "badslot");       // (the page's four)
         await rejects(fm1.send(1.5, good, 22050, "X"), "badslot");
         await rejects(fm1.send(0, good.subarray(0, 63), 22050, "X"), "badargs");
         await rejects(fm1.send(0, new Uint8Array(K.CAP + 1), 22050, "X"), "toobig", { length: K.CAP + 1, cap: K.CAP });
-        await rejects(fm1.send(0, good, 44100, "X"), "badargs");
+        await rejects(fm1.send(0, good, 49000, "X"), "badargs");
+        await rejects(fm1.send(0, good, 1999, "X"), "badargs");
         await rejects(fm1.send(0, good, 22050, null), "badargs");
         await rejects(fm1.send(0, Array.from(good), 22050, "X"), "badargs");
         assert.equal(b.dev.seen.length, base, "not one frame went out");
@@ -1031,7 +1063,7 @@ test("the REAL firmware (kawa.c on the host): the page's frames are accepted, th
     const rep = runHost([{ t: 100, frame: K.frame("INFO") }, ...sched(fr.map(f => f.frame)), { t: 2000, frame: K.frame("LIST") }], 2200);
     assert.equal(rep.length, 1 + fr.length + 1, "one reply per request");
     const info = K.parseInfo(rep[0].body);
-    assert.deepEqual({ slots: info.slots, cap: info.cap }, { slots: 4, cap: K.CAP });
+    assert.deepEqual({ slots: info.slots, cap: info.cap }, { slots: 16, cap: K.CAP });
     assert.equal(info.version, "0.4");
     rep.slice(1, -1).forEach((r, i) => {
         assert.equal(r.cmd, K.CMD[fr[i].name], "reply " + i + " is a " + fr[i].name);
@@ -1064,7 +1096,7 @@ test("the REAL firmware: a damaged byte -> CRC mismatch and an empty slot; a WRI
     const l = K.parseList(rep[rep.length - 1].body, 4)[1];
     assert.deepEqual({ used: l.used, len: l.len, name: l.name }, { used: true, len: data.length, name: "ORDER" });
     // a refused BEGIN (slot 7) and an unknown command
-    rep = runHost(sched([K.frame("BEGIN", [7]), rawFrame(9, [])]), 600);
+    rep = runHost(sched([K.frame("BEGIN", [16]), rawFrame(9, [])]), 600);
     assert.deepEqual(rep.map(r => r.body[0]), [1, 1]);
 }, "cc");
 
