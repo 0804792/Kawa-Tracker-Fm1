@@ -1160,11 +1160,12 @@ static int prj_load(uint32_t k)
  * mono, 22050 or 11025 Hz, 8-bit mu-law as the breaks). On the FM-1 the slots stay empty until the
  * transfer over USB comes (their place in flash is kept: USR_AT) */
 #if defined(DINGHY_HOST) || defined(KAWA_WASM)
-static uint8_t usr_mem[NUSR][USR_CAP];
+#define NUSR_MEM 4u                            /* the emulator's drag and drop fills the first four, one slot's worth each */
+static uint8_t usr_mem[NUSR_MEM][USR_CAP];
 static void usr_put(uint32_t k, const uint8_t *d, uint32_t len, uint32_t rate, const char *name)
 {
     uint32_t i;
-    if (k >= NUSR)
+    if (k >= NUSR_MEM)
         return;
     if (len > USR_CAP)
         len = USR_CAP;

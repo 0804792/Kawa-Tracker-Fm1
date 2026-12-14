@@ -10,7 +10,7 @@ static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : 
 static const char *const LANG_CODE[LANG_N] = {"FR", "EN", "ES"};
 
 /* ---- engines: each of the eight tracks plays one, picked with its sound (SOUND, PRESETS) */
-#define NUSR 4u                                /* the user's sample slots (kawa_core.c) */
+#define NUSR 16u                               /* the user samples, entries of any size (kawa_sysex.c) */
 #define NTRK 6u                                /* six tracks: the FM-1's audio interrupt keeps a wide margin */
 enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_SAMPLER, E_N };
 #define IS_SMP(e) ((e) == E_SAMPLE || (e) == E_SAMPLER)   /* both sample engines (E_SAMPLER: notes only) */

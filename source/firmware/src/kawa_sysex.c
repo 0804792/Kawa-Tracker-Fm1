@@ -2,22 +2,36 @@
 /* KAWA: the user's samples over USB-MIDI, from the emulator's page (Web MIDI) or install/kawa_samples.py.
  * Felucca's way (its editor's SMP_* commands, hardware-checked): one request, one reply; the slot's header is
  * erased first and written last, after the CRC of what reached the flash is checked, so a cut upload leaves
- * an empty slot, never a broken one. The audio interrupt reads the slots where they are (memory-mapped flash).
+ * an empty entry, never a broken one. The audio interrupt reads the sounds where they are (memory-mapped flash).
+ * Entries (up to NUSR) take as many whole 4 KiB sectors as they need, anywhere in the sample area: an entry
+ * is a header in the first 256 bytes of its first sector (the sector count and the entry's number are in the
+ * header, rsv[0] and rsv[1]) and its sound after it. There is no directory: the start-up scan reads the headers.
+ * A header with rsv[0] = 0 is a slot of KAWA 0.10 (9 sectors, its number from where it lies).
  *
  * Frames: F0 7D 4B 57 cmd pack7(args) F7 ("KW", 7D: the non-commercial id; pack7: the updater's bit stream,
  * ota.c: 7 bits at a time, the low ones first). Every reply: the same cmd, pack7(rc, ...). Commands:
- *   1 INFO                           -> rc, "KAWA", version (4 chars), slots, capacity (3 B LE)
- *   2 BEGIN slot                     -> rc, slot         (stopped only: the sound holds while the flash is written)
- *   3 WRITE slot off(3 B LE) data    -> rc, slot, off    (off from 0, a multiple of 256, in order; data <= 256 B)
- *   4 END slot header(32 B)          -> rc, slot         (usr_hdr_t: magic, len, rate, name, crc)
- *   5 ERASE slot                     -> rc, slot
- *   6 LIST                           -> rc, then per slot: used, rate (2 B), len (3 B), name (12 B)
- * Codes: 0 ok, 1 bad arguments, 2 busy (playing), 3 flash, 4 CRC, 5 no session / out of order. */
+ *   1 INFO                           -> rc, "KAWA", version (4 chars), entries, slot capacity (3 B LE), sectors
+ *                                       in the area, sectors free, protocol (2)
+ *   2 BEGIN entry [sectors]          -> rc, entry        (stopped only: the sound holds while the flash is written;
+ *                                       sectors: 1 to the area's size, 9 when left out)
+ *   3 WRITE entry off(3 B LE) data   -> rc, entry, off   (off from 0, a multiple of 256, in order; data <= 256 B)
+ *   4 END entry header(32 B)         -> rc, entry        (usr_hdr_t: magic, len, rate, name, crc; the firmware
+ *                                       fills in rsv)
+ *   5 ERASE entry                    -> rc, entry
+ *   6 LIST [first]                   -> rc, first, count (<= 4), then per entry: used, rate (2 B), len (3 B),
+ *                                       name (12 B), sectors, first sector
+ * Codes: 0 ok, 1 bad arguments, 2 busy (playing), 3 flash, 4 CRC, 5 no session / out of order, 6 no room. */
 enum { KW_INFO = 1, KW_BEGIN, KW_WRITE, KW_END, KW_ERASE, KW_LIST };
-enum { KW_OK, KW_EARGS, KW_EBUSY, KW_EFLASH, KW_ECRC, KW_ESTATE };
-#define USR_AT_SLOT(k) (USR_AT + (uint32_t)(k) * USR_SIZE)
-typedef char usr_fits_the_store[USR_AT_SLOT(NUSR) <= STORE_HI ? 1 : -1];
-typedef char usr_slots_on_sectors[(USR_AT & 0xFFFu) == 0u && (USR_SIZE & 0xFFFu) == 0u ? 1 : -1];
+enum { KW_OK, KW_EARGS, KW_EBUSY, KW_EFLASH, KW_ECRC, KW_ESTATE, KW_EFULL };
+#define USR_SEC 0x1000u                         /* the flash's erase unit */
+#define USR_NS ((STORE_HI - USR_AT) / USR_SEC)  /* sectors in the sample area (37) */
+#define USR_LEGACY_NS (USR_SIZE / USR_SEC)      /* 9: a slot of KAWA 0.10, and what BEGIN takes when no size is given */
+typedef char usr_on_sectors[(USR_AT & 0xFFFu) == 0u && ((STORE_HI - USR_AT) & 0xFFFu) == 0u && (USR_SIZE & 0xFFFu) == 0u ? 1 : -1];
+typedef char usr_ns_fits_a_byte[USR_NS < 250u && NUSR < 250u ? 1 : -1];
+static uint8_t usr_sec[NUSR];                   /* an entry's first sector in the area ... */
+static uint8_t usr_ns[NUSR];                    /* ... and how many it takes (0: no entry) */
+static uint32_t usr_addr(uint32_t k) { return USR_AT + (uint32_t)usr_sec[k] * USR_SEC; }
+static uint32_t usr_capn(uint32_t ns) { return ns * USR_SEC - USR_DATA; }   /* bytes of sound in ns sectors */
 
 static uint32_t kw_pack7(const uint8_t *in, uint32_t n, uint8_t *out)   /* (as ota.c's) */
 {
@@ -87,34 +101,70 @@ static void kw_hold_wait(void)                  /* two blocks: the interrupt is 
 
 static uint32_t kw_crc(const uint8_t *p, uint32_t n) { return ~crc_step(0xFFFFFFFFu, p, n); }
 
-static int usr_check(uint32_t k, const usr_hdr_t *h)   /* a slot's header and its sound agree */
+static int usr_check(uint32_t at, uint32_t ns, const usr_hdr_t *h)   /* a header and the sound after it agree */
 {
-    if (h->magic != USR_MAGIC || h->len < 64u || h->len > USR_CAP || (h->rate != 22050u && h->rate != 11025u))
+    if (h->magic != USR_MAGIC || h->len < 64u || h->len > usr_capn(ns) || (h->rate != 22050u && h->rate != 11025u))
         return 0;
-    return kw_crc(kw_xip(USR_AT_SLOT(k) + USR_DATA), h->len) == h->crc;
+    return kw_crc(kw_xip(at + USR_DATA), h->len) == h->crc;
 }
 
-static void usr_boot(void)                      /* at start: the slots that hold a sound */
+/* the first run of ns free sectors (the entry k's own sectors count as free); 0xFF: none */
+static uint32_t usr_alloc(uint32_t k, uint32_t ns)
 {
-    uint32_t k;
+    uint8_t used[USR_NS];
+    uint32_t e, i, run = 0;
+    for (i = 0; i < USR_NS; i++) used[i] = 0;
+    for (e = 0; e < NUSR; e++)
+        if (e != k)
+            for (i = 0; i < usr_ns[e]; i++) used[usr_sec[e] + i] = 1;
+    for (i = 0; i < USR_NS; i++) {
+        run = used[i] ? 0u : run + 1u;
+        if (run == ns)
+            return i + 1u - ns;
+    }
+    return 0xFFu;
+}
+
+static void usr_boot(void)                      /* at start: the entries (their headers; no directory) */
+{
+    uint32_t k, s = 0;
 #if !defined(DINGHY_HOST) && !defined(KAWA_WASM)
     if (!flash_ok)
         return;
     fl_plain_window_init();                     /* the data area reads as it was written (Felucca's persist_boot) */
 #endif
     for (k = 0; k < NUSR; k++) {
-        usr_hdr_t h;
         usr_data[k] = 0;
-        if (kw_read(USR_AT_SLOT(k), &h, sizeof h) || !usr_check(k, &h))
+        usr_ns[k] = 0;
+    }
+    while (s < USR_NS) {
+        usr_hdr_t h;
+        uint32_t at = USR_AT + s * USR_SEC, ns = USR_LEGACY_NS, id = s / USR_LEGACY_NS, ok = 0;
+        if (!kw_read(at, &h, sizeof h) && h.magic == USR_MAGIC) {
+            if (h.rsv[0]) {
+                ns = h.rsv[0];
+                id = h.rsv[1] - 1u;
+                ok = h.rsv[1] >= 1u && h.rsv[1] <= NUSR;
+            } else
+                ok = s % USR_LEGACY_NS == 0u && id < NUSR;
+            ok = ok && ns <= USR_NS - s && !usr_ns[id] && usr_check(at, ns, &h);
+        }
+        if (!ok) {
+            s++;
             continue;
+        }
         h.name[11] = 0;
-        usr_hdr[k] = h;
-        usr_data[k] = kw_xip(USR_AT_SLOT(k) + USR_DATA);
+        usr_hdr[id] = h;
+        usr_sec[id] = (uint8_t)s;
+        usr_ns[id] = (uint8_t)ns;
+        usr_data[id] = kw_xip(at + USR_DATA);
+        s += ns;
     }
 }
 
 /* ---- the session: one slot at a time; the sound holds from BEGIN to END (10 s without a frame: given up) */
 static uint8_t kw_slot = 0xFF;
+static uint8_t kw_sec, kw_ns;                   /* the session's run of sectors: where it starts, how many */
 static uint32_t kw_next, kw_ms;
 static uint8_t kw_dec[300], kw_wire[8 + 120];
 static uint8_t kw_last_rc;
@@ -166,21 +216,35 @@ static void kw_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
         for (i = 0; i < 4u; i++) r[5 + i] = (uint8_t)V[i];
         r[9] = NUSR;
         r[10] = (uint8_t)USR_CAP; r[11] = (uint8_t)(USR_CAP >> 8); r[12] = (uint8_t)(USR_CAP >> 16);
-        kw_reply(cmd, r, 13);
+        r[13] = USR_NS;
+        r[14] = (uint8_t)USR_NS;
+        for (i = 0; i < NUSR; i++) r[14] = (uint8_t)(r[14] - usr_ns[i]);
+        r[15] = 2;                              /* the protocol: 2 (entries of any size) */
+        kw_reply(cmd, r, 16);
         return;
     }
-    case KW_BEGIN:
-        if (n != 1u) { r[0] = KW_EARGS; break; }
+    case KW_BEGIN: {
+        uint32_t ns = n == 2u ? a[1] : USR_LEGACY_NS, at;
+        if ((n != 1u && n != 2u) || ns < 1u || ns > USR_NS) { r[0] = KW_EARGS; break; }
         if (kw_slot != 0xFFu && kw_slot != k) kw_end_session();
         if ((r[0] = (uint8_t)kw_take_slot(k)) != KW_OK) break;
-        if (kw_erase(USR_AT_SLOT(k))) { r[0] = KW_EFLASH; kw_end_session(); break; }   /* the header first: empty */
+        if (usr_ns[k]) {                        /* an upload replaces the entry: its header goes first (empty, not two) */
+            if (kw_erase(usr_addr(k))) { r[0] = KW_EFLASH; kw_end_session(); break; }
+            usr_ns[k] = 0;
+        }
+        at = usr_alloc(k, ns);
+        if (at == 0xFFu) { r[0] = KW_EFULL; kw_end_session(); break; }
+        if (kw_erase(USR_AT + at * USR_SEC)) { r[0] = KW_EFLASH; kw_end_session(); break; }   /* the new header's sector: empty */
         kw_slot = (uint8_t)k;
+        kw_sec = (uint8_t)at;
+        kw_ns = (uint8_t)ns;
         kw_next = 0;
         break;
+    }
     case KW_WRITE: {
         uint32_t off = n >= 4u ? (uint32_t)a[1] | (uint32_t)a[2] << 8 | (uint32_t)a[3] << 16 : 0xFFFFFFFFu, len = n - 4u;
         r[2] = n >= 4u ? a[1] : 0; r[3] = n >= 4u ? a[2] : 0; r[4] = n >= 4u ? a[3] : 0;
-        if (n < 5u || len > 256u || (off & 0xFFu) || off + len > USR_CAP) { r[0] = KW_EARGS; kw_reply(cmd, r, 5); return; }
+        if (n < 5u || len > 256u || (off & 0xFFu) || off + len > (kw_slot != 0xFFu ? usr_capn(kw_ns) : USR_CAP)) { r[0] = KW_EARGS; kw_reply(cmd, r, 5); return; }
         if (k != kw_slot) { r[0] = KW_ESTATE; kw_reply(cmd, r, 5); return; }
         if (off + 256u == kw_next) {            /* the same frame again (its reply was lost): already there */
             r[0] = kw_last_rc;
@@ -189,8 +253,8 @@ static void kw_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
         }
         if (off != kw_next) { r[0] = KW_ESTATE; kw_reply(cmd, r, 5); return; }
         {
-            uint32_t at = USR_AT_SLOT(k) + USR_DATA + off;
-            if (((at & 0xFFFu) == 0u || off == 0u) && (at & ~0xFFFu) != USR_AT_SLOT(k) && kw_erase(at & ~0xFFFu))
+            uint32_t base = USR_AT + (uint32_t)kw_sec * USR_SEC, at = base + USR_DATA + off;
+            if (((at & 0xFFFu) == 0u || off == 0u) && (at & ~0xFFFu) != base && kw_erase(at & ~0xFFFu))
                 r[0] = KW_EFLASH;               /* a new sector: erased first (the header's was in BEGIN) */
             else if (kw_prog(at, a + 4, len))
                 r[0] = KW_EFLASH;
@@ -202,19 +266,25 @@ static void kw_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
     }
     case KW_END: {
         usr_hdr_t h, back;
+        uint32_t base;
         if (n != 1u + sizeof h) { r[0] = KW_EARGS; break; }
         if (k != kw_slot) { r[0] = KW_ESTATE; break; }
         memcpy(&h, a + 1, sizeof h);
         h.name[11] = 0;
-        if (h.len > kw_next || !usr_check(k, &h)) { r[0] = KW_ECRC; kw_end_session(); break; }
-        if (kw_prog(USR_AT_SLOT(k), (const uint8_t *)&h, sizeof h) || kw_read(USR_AT_SLOT(k), &back, sizeof back) ||
+        h.rsv[0] = kw_ns;                       /* where it lies is the firmware's to say */
+        h.rsv[1] = k + 1u;
+        base = USR_AT + (uint32_t)kw_sec * USR_SEC;
+        if (h.len > kw_next || !usr_check(base, kw_ns, &h)) { r[0] = KW_ECRC; kw_end_session(); break; }
+        if (kw_prog(base, (const uint8_t *)&h, sizeof h) || kw_read(base, &back, sizeof back) ||
             memcmp(&h, &back, sizeof h)) {
             r[0] = KW_EFLASH;
             kw_end_session();
             break;
         }
         usr_hdr[k] = h;
-        usr_data[k] = kw_xip(USR_AT_SLOT(k) + USR_DATA);
+        usr_sec[k] = kw_sec;
+        usr_ns[k] = kw_ns;
+        usr_data[k] = kw_xip(base + USR_DATA);
         kw_end_session();
         wv_src = 0xFF;                          /* (the SOUND page draws it again) */
         toast(TR("SAMPLE RECU !", "SAMPLE IN !", "SAMPLE RECIBIDO !"));
@@ -223,22 +293,32 @@ static void kw_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
     case KW_ERASE:
         if (n != 1u) { r[0] = KW_EARGS; break; }
         if ((r[0] = (uint8_t)kw_take_slot(k)) != KW_OK) break;
-        for (i = 0; i < USR_SIZE; i += 0x1000u)
-            if (kw_erase(USR_AT_SLOT(k) + i)) { r[0] = KW_EFLASH; break; }
+        if (usr_ns[k]) {                        /* its header goes: the sectors are free (the sound is left, unreferenced) */
+            if (kw_erase(usr_addr(k))) r[0] = KW_EFLASH;
+            else usr_ns[k] = 0;
+        }
         kw_end_session();
         break;
-    case KW_LIST:
-        for (i = 0; i < NUSR; i++) {
-            uint8_t *q = r + 1 + i * 18u;
-            const usr_hdr_t *h = &usr_hdr[i];
-            uint32_t used = usr_data[i] != 0, j;
+    case KW_LIST: {
+        uint32_t first = n ? a[0] : 0u, cnt = first < NUSR ? NUSR - first : 0u;
+        if (n > 1u || first >= NUSR) { r[0] = KW_EARGS; break; }
+        cnt = cnt > 4u ? 4u : cnt;
+        r[1] = (uint8_t)first;
+        r[2] = (uint8_t)cnt;
+        for (i = 0; i < cnt; i++) {
+            uint8_t *q = r + 3 + i * 20u;
+            uint32_t e = first + i, used = usr_data[e] != 0, j;
+            const usr_hdr_t *h = &usr_hdr[e];
             q[0] = (uint8_t)used;
             q[1] = (uint8_t)(used ? h->rate : 0); q[2] = (uint8_t)(used ? h->rate >> 8 : 0);
             q[3] = (uint8_t)(used ? h->len : 0); q[4] = (uint8_t)(used ? h->len >> 8 : 0); q[5] = (uint8_t)(used ? h->len >> 16 : 0);
             for (j = 0; j < 12u; j++) q[6 + j] = (uint8_t)(used ? h->name[j] : 0);
+            q[18] = usr_ns[e];
+            q[19] = usr_sec[e];
         }
-        kw_reply(cmd, r, 1 + NUSR * 18u);
+        kw_reply(cmd, r, 3 + cnt * 20u);
         return;
+    }
     default:
         r[0] = KW_EARGS;
         break;

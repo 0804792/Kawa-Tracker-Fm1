@@ -8,7 +8,7 @@
  *
  * Script lines: "T keys MASK" (bit k = key k, 0 = F3), "T press ID" / "T release ID" / "T btn ID" (a tap),
  * "T enc ID STEPS", "T lang L" (0 FR, 1 EN, 2 ES), "T shot NAME", "T sysex F0..F7" (a frame in hex; the
- * replies are printed), "T end". T in milliseconds. */
+ * replies are printed), "T rescan" (the sample entries are read again), "T end". T in milliseconds. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,6 +83,7 @@ static void app_audio(int32_t *out, uint32_t n);
 static void app_main(void);
 static void set_lang(uint32_t l);
 static int app_sysex(const uint8_t *p, uint32_t n);
+static void usr_boot(void);
 
 typedef struct { uint32_t t; char what[12]; int32_t a, b; char name[32]; char *hex; } host_ev_t;
 static host_ev_t ev[8192];
@@ -163,6 +164,7 @@ static void platform_poll(void)                 /* one call = one millisecond */
         else if (!strcmp(e->what, "enc")) host_enc[e->a] += e->b;
         else if (!strcmp(e->what, "lang")) set_lang((uint32_t)e->a);
         else if (!strcmp(e->what, "shot")) write_ppm(e->name);
+        else if (!strcmp(e->what, "rescan")) usr_boot();   /* a restart for the samples: the entries are read from the flash again */
         else if (!strcmp(e->what, "sysex")) {  /* a SysEx frame from the computer, F0 .. F7 in hex */
             uint8_t f[700];
             uint32_t n = 0;
