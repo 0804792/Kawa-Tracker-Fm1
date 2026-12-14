@@ -2472,6 +2472,11 @@ static void key_down(uint32_t k)
         prj.root = (uint8_t)((KEY0 + k) % 12u);
         touched();
     }
+    if (page == PG_SOUND && sp_at(t, snd_page) == SP_CHOP && note_mode(t) == NM_SLICE && note && note != NOTE_OFF) {
+        uint32_t ci = cell_idx(note);           /* CHOP: the key's slice is selected too (slice 1 is START; black keys: only played) */
+        if (ci < sed_n(&prj.sed[t]))
+            se_cur = (uint8_t)(ci ? ci + 1u : 0u);
+    }
     key_note[k] = (uint8_t)note;
     key_trk[k] = (uint8_t)t;
     brush_note[t] = note;
