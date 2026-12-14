@@ -26,7 +26,7 @@ static const char *const PAGE_NAMES[LANG_N][PG_N] = {
 #define PAGE_NAME PAGE_NAMES[lang]
 static uint8_t page = PG_BOOT, page_back = PG_TRACK, help_pg = PG_TRACK;
 static uint8_t cur_row, cur_trk, ui_pat, rec, snd_page, grid_page, fx_bank, fx_sticky, mg_scope, follow = 1, fm_op = 1;
-static uint8_t rec_held, rec_turned;
+static uint8_t rec_held, rec_turned, rec_take = 1;   /* rec_take: while it plays, REC writes on the beat; 0: at the cursor (step entry) */
 static int8_t oct_ofs;
 static uint8_t mg_inten = 8, mg_seed = 1, song_cur;
 static uint8_t arp_held, arp_turned;
@@ -2497,7 +2497,7 @@ static void key_down(uint32_t k)
     ev_push(EV_ON, t, note, vol, fx, fxv);
     if (!rec || (page != PG_TRACK && page != PG_GRID && page != PG_SOUND && page != PG_ENV))
         return;
-    if (sq_play && pat_same(sq_pat, ui_pat)) {  /* live take (either half of a 64-step pair): on the nearest row */
+    if (sq_play && rec_take && pat_same(sq_pat, ui_pat)) {  /* live take (either half of a 64-step pair): on the nearest row */
         uint32_t pi = sq_pat, r = sq_row, len = prj.pat[pi].len ? prj.pat[pi].len : 16u;
         if (sq_frac > 0x80000000u) {            /* the second half of the row: the next one */
             if (++r >= len) {
@@ -3076,6 +3076,10 @@ static void button_down(uint32_t b)
             aud_row ^= 1u;
             toast(aud_row ? TR("ECOUTE: LIGNE", "AUDITION: ROW", "ESCUCHA: FILA") : TR("ECOUTE: CELLULE", "AUDITION: CELL", "ESCUCHA: CELDA"));
             audition();
+        } else if (rec_held && (page == PG_TRACK || page == PG_GRID)) {   /* REC + PLAY: while it plays, notes go on the beat, or at the cursor */
+            rec_turned = 1;
+            rec_take ^= 1u;
+            toast(rec_take ? TR("REC: EN TEMPS", "REC: LIVE", "REC: EN VIVO") : TR("REC: AU CURSEUR", "REC: AT CURSOR", "REC: EN CURSOR"));
         } else
             play_toggle();
         break;

@@ -873,6 +873,26 @@ int main(void)
     sq_req = 2; block();
     aud_row = 0;
 
+    /* 22. REC + PLAY: while it plays, a key writes at the cursor (step entry) instead of on the beat */
+    fresh();
+    arp_held = rec_held = home_held = 0;
+    rec = 1; rec_take = 1;
+    tap(BTN_PLAY); block(); block();
+    CHECK(sq_play, "22. it plays");
+    button_down(BTN_REC);
+    tap(BTN_PLAY);
+    button_up(BTN_REC);
+    CHECK(sq_play && !rec_take && rec, "22. REC + PLAY: the cursor mode, still playing and recording (%u %u %u)", sq_play, rec_take, rec);
+    cur_row = 5; prj.step = 1;
+    keyp(KEY_OF_WHITE[0], 1); keyp(KEY_OF_WHITE[0], 0);
+    CHECK(P()->c[5][trk()].note != 0 && cur_row == 6u, "22. the note is at the cursor row 5 and the cursor moved on (%u)", cur_row);
+    button_down(BTN_REC);
+    tap(BTN_PLAY);
+    button_up(BTN_REC);
+    CHECK(rec_take && rec, "22. again: back on the beat");
+    sq_req = 2; block();
+    rec = 0;
+
     printf("ui_test: %s\n", fails ? "FAILED" : "passed");
     return fails != 0;
 }
