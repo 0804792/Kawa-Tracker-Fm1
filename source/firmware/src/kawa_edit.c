@@ -125,6 +125,18 @@ static uint32_t preset_named(uint32_t e, int32_t s0)   /* a factory sound by its
     return preset_first(e);
 }
 
+static uint32_t preset_by_name(uint32_t e, const char *n)   /* a factory sound by its engine and its (English) name */
+{
+    uint32_t k, i;
+    for (k = 0; k < NPRESET; k++) {
+        const char *m = PRESETS[k].name[1];
+        for (i = 0; m[i] && m[i] == n[i]; i++) {}
+        if (PRESETS[k].engine == e && !m[i] && !n[i])
+            return k;
+    }
+    return preset_first(e);
+}
+
 /* ---- the scale */
 static int in_scale(uint32_t note)
 {
@@ -300,8 +312,8 @@ static void fx_at(uint32_t p, uint32_t r, uint32_t t, uint32_t fx, int32_t v)
 
 
 /* the demo, "KAWA QUEST": an overworld in C (bouncy), a dungeon in A minor (an ostinato in the dark),
- * the boss (breakcore on the break), the victory. Seven patterns of two bars, the song plays most twice.
- * T1 a pulse lead, T2 FM (kalimba), T3 the wave bass, T4 noise hats, T5 the kit, T6 the break */
+ * the boss (breakcore on the snare), the victory. Seven patterns of two bars, the song plays most twice.
+ * T1 a pulse lead, T2 FM (kalimba), T3 the wave bass, T4 noise hats, T5 the kit, T6 the snare (a preset on the sampler) */
 enum { T1, T2, T3, T4, T5, T6 };
 static void prj_demo(void)
 {
@@ -313,7 +325,7 @@ static void prj_demo(void)
     prj.scale = 1;
     sound_preset(T2, preset_named(E_FM, 11));   /* KALIMBA */
     sound_preset(T5, preset_named(E_KIT, KIT_DEMO));
-    sound_preset(T6, preset_named(E_SAMPLE, BRK_DEMO));
+    sound_preset(T6, preset_by_name(E_SAMPLER, "SNARE 1"));
     prj.snd[T1].p[P_ECHO] = 3;
     prj.snd[T2].p[P_ECHO] = 7;
     prj.snd[T2].p[P_VERB] = 6;
@@ -357,9 +369,9 @@ static void prj_demo(void)
     lane(3, T5, "1 . . . . . . . 4 . 1 . . . . . 1 . . . . . . . 4 . 1 . . . 4 4", 11);
     lane(3, T4, "96 . 96 . 96 . 96 . 96 . 96 . 96 . 96 . 96 . 96 . 96 . 96 . 96 . 96 . 96 . 96 96", 5);
     fx_at(3, 30, T5, FX_ROLL, 2);
-    /* P5, P6: the boss (breakcore: the break chopped, kicks, a riff in harmonic minor) */
-    lane(4, T6, "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 1 2 1 2 5 6 7 8 3 4 11 12 13 13 15 16", 13);
-    lane(5, T6, "1 2 5 6 3 4 7 7 9 10 13 14 11 12 16 16 1 . 1 2 5 5 7 8 9 9 11 12 13 14 15 16", 13);
+    /* P5, P6: the boss (breakcore: a snare roll on the sampler, kicks, a riff in harmonic minor) */
+    lane(4, T6, "C4 . . . C4 . C4 . . C4 . . C4 . C4 C4 C4 . . C4 . . C4 . C4 . . C4 C4 C4 D4 D4 E4", 13);
+    lane(5, T6, "C4 . C4 . C4 . . C4 . C4 C4 . C4 . . C4 C4 . C4 C4 . C4 . C4 D4 . D4 . E4 E4 G4 G4", 13);
     fx_at(4, 29, T6, FX_ROLL, 1);
     fx_at(4, 31, T6, FX_ROLL, 3);
     fx_at(5, 8, T6, FX_REV, 0);
@@ -604,19 +616,15 @@ static uint8_t mg_clone_to = 0xFF;              /* CLONE: the new pattern (the s
 
 static void mg_chop(pat_t *p, uint32_t t, uint32_t inten)
 {
-    uint32_t r, len = p->len, src = (uint32_t)clampi(prj.snd[t].p[P_SRC], 0, SRC_N - 1), brk = src < BRK_N ? src : 99u;
+    uint32_t r, len = p->len, src = (uint32_t)clampi(prj.snd[t].p[P_SRC], 0, SRC_N - 1);
+    (void)src;
     if (note_mode(t) == NM_SLICE) {
         for (r = 0; r < len; r++) {
-            uint32_t s = r % 16u, k, pick = s;
+            uint32_t s = r % 16u, pick = s;
             cell_t *c = &p->c[r][t];
             if ((r % 8u) == 0u)
                 pick = (r % 16u) == 0u ? 0u : 8u;           /* the downbeats keep a kick */
-            else if ((r % 8u) == 4u && brk < BRK_N) {
-                for (k = 0; k < 16u; k++) {                 /* a snare on 2 and 4 */
-                    uint32_t q = (r + k * 5u) % 16u;
-                    if (BRK_TAG[brk][q] & 2u) { pick = q; break; }
-                }
-            } else if (rnd(16) < inten)
+            else if (rnd(16) < inten)
                 pick = rnd(16);
             c->note = (uint8_t)(pick + 1u);
             c->vol = (uint8_t)(r % 4u ? 12u : 14u);
@@ -999,7 +1007,7 @@ static int slot_valid(uint32_t k, char *name)   /* the slot holds a project: its
     uint32_t h[2], c = 0xFFFFFFFFu, off, body, crc_at;
     uint8_t buf[256];
     uint32_t crc;
-    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 4u))
+    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 5u && h[1] != 4u))
         return 0;
     body = crc_at = prj_body(h[1]);
     for (off = 0; off < body; off += 256u) {    /* the CRC by pieces: no second copy of the project in RAM */
@@ -1038,6 +1046,19 @@ static void prj_from_v4(void)
         }
     }
     prj_v5_defaults();
+    prj.version = PRJ_VERSION;
+}
+
+/* format 5 to 6: the sources are numbered from the entries (MY 1 is 0); a break (0 .. 5, gone) plays the first preset
+ * until a sound is chosen, and a sample sound shows as edited ('*') as its factory row is not the one it was */
+static void prj_srcs_from_v5(void)
+{
+    uint32_t t;
+    for (t = 0; t < NTRK; t++) {
+        if (!IS_SMP(prj.snd[t].engine)) continue;
+        prj.snd[t].p[P_SRC] = prj.snd[t].p[P_SRC] < 6 ? (int8_t)NUSR : (int8_t)(prj.snd[t].p[P_SRC] - 6);
+        prj.snd[t].preset = (uint8_t)preset_first(prj.snd[t].engine);
+    }
     prj.version = PRJ_VERSION;
 }
 
@@ -1142,6 +1163,8 @@ static int prj_load(uint32_t k)
         return -1;
     if (ver == 4)
         prj_from_v4();                          /* a project of KAWA 0.2: it plays as it did */
+    if (ver <= 5)
+        prj_srcs_from_v5();                     /* the six breaks are gone: the entries start at source 0 */
     prj_sanitize();
     for (t = 0; t < NTRK; t++)
         sed_normalise(t);                       /* (a user's sample may have changed since) */

@@ -197,15 +197,15 @@ static void src_text(int32_t v, char *s)        /* a SAMPLE's source: a break, o
 {
     const char *n;
     s[0] = 0;
-    if (v < (int32_t)BRK_N) { str_cat(s, BRK_NAME[v < 0 ? 0 : v]); return; }
-    if ((uint32_t)v >= BRK_N + NUSR) {          /* a preset */
-        if ((uint32_t)v - BRK_N - NUSR < PRE_N) str_cat(s, PRE_NAME[(uint32_t)v - BRK_N - NUSR]);
+    if (v < 0) v = 0;
+    if ((uint32_t)v >= NUSR) {                  /* a preset */
+        if ((uint32_t)v - NUSR < PRE_N) str_cat(s, PRE_NAME[(uint32_t)v - NUSR]);
         return;
     }
-    n = usr_name((uint32_t)v - BRK_N);
+    n = usr_name((uint32_t)v);
     if (n) { str_cat(s, n); return; }
     str_cat(s, TR("MON ", "MY ", "MI "));
-    fmt_u(s + str_len(s), (uint32_t)v - BRK_N + 1u, 0);
+    fmt_u(s + str_len(s), (uint32_t)v + 1u, 0);
     str_cat(s, " -");
 }
 static const uint16_t ENV_MS[16] = {0, 2, 5, 10, 20, 35, 50, 80, 120, 180, 250, 350, 500, 800, 1200, 2000};
@@ -874,10 +874,6 @@ static void draw_smp(uint32_t t, uint16_t col, int edit)
             if (i >= sed_n(se)) break;
             sel = edit && se_cur >= 2u && i == se_cur - 1u;
             g_rect(8 + sx[i], 60, sel ? 2 : 1, 78, sel ? KNOB_COL[0] : C_RULE);
-            if (src < BRK_N && sed_n(se) == 16u && !se->manual && se->start == 0u && se->end >= 65535u) {   /* (the break's own beats) */
-                if (BRK_TAG[src][i] & 1u) g_rect(8 + sx[i] + 3, 134, 4, 4, RGB(255, 140, 60));
-                if (BRK_TAG[src][i] & 2u) g_rect(8 + sx[i] + 8, 134, 4, 4, C_WHITE);
-            }
             if (edit && sel) {
                 char n[4];
                 fmt_u(n, i + 1u, 0);

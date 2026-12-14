@@ -238,8 +238,8 @@ test("mu-law: the same byte as the Python tool for 300 000 values (ties, zeros, 
     assert.equal(hex(got), p.bytes);
 }, "py");
 
-test("the decode table is the firmware's BRK_ULAW (firmware/gen/kawa_breaks.h)", () => {
-    const h = fs.readFileSync(path.join(ROOT, "source", "firmware", "gen", "kawa_breaks.h"), "utf8");
+test("the decode table is the firmware's BRK_ULAW (firmware/gen/kawa_presets.h)", () => {
+    const h = fs.readFileSync(path.join(ROOT, "source", "firmware", "gen", "kawa_presets.h"), "utf8");
     const m = /BRK_ULAW\[256\] = \{([^}]*)\}/.exec(h);
     assert.ok(m, "BRK_ULAW not found");
     const t = m[1].split(",").map(s => parseInt(s, 10));
@@ -425,7 +425,7 @@ test("the sizes: at most the slot, never less than 64, a cut sound is flagged, t
     const small = K.prepare(K.fromChannels([tone(22050, 2, 440)], 22050), { cap: 10000 });   // a device with smaller slots
     assert.equal(small.data.length, 10000);
     assert.ok(small.cut);
-    assert.equal(K.prepare(K.fromChannels([tone(22050, 2, 440)], 22050), { cap: 99999 }).data.length, K.CAP, "never above what we know");
+    assert.equal(K.prepare(K.fromChannels([tone(22050, 9, 440)], 22050), { cap: 999999 }).data.length, K.CAP_MAX, "never above what we know (the whole sample area)");
 });
 
 test("silence is refused before sending; a nearly silent file too; a quiet one is normalised", () => {
@@ -969,10 +969,10 @@ test("nothing is sent that the firmware would refuse: the slot, the size, the ra
     await withFm1({}, async (fm1, b) => {
         const base = b.dev.seen.length;
         await rejects(fm1.send(-1, good, 22050, "X"), "badslot");
-        await rejects(fm1.send(4, good, 22050, "X"), "badslot");       // (the page's four)
+        await rejects(fm1.send(16, good, 22050, "X"), "badslot");      // (the page's sixteen)
         await rejects(fm1.send(1.5, good, 22050, "X"), "badslot");
         await rejects(fm1.send(0, good.subarray(0, 63), 22050, "X"), "badargs");
-        await rejects(fm1.send(0, new Uint8Array(K.CAP + 1), 22050, "X"), "toobig", { length: K.CAP + 1, cap: K.CAP });
+        await rejects(fm1.send(0, new Uint8Array(K.CAP_MAX + 1), 22050, "X"), "toobig", { length: K.CAP_MAX + 1, cap: K.CAP_MAX });
         await rejects(fm1.send(0, good, 49000, "X"), "badargs");
         await rejects(fm1.send(0, good, 1999, "X"), "badargs");
         await rejects(fm1.send(0, good, 22050, null), "badargs");
@@ -981,15 +981,16 @@ test("nothing is sent that the firmware would refuse: the slot, the size, the ra
         noBad(b.dev);
     });
     // a device with smaller slots or fewer of them: the limits are the device's
-    await withFm1({ capReported: 20000, nusr: 2 }, async (fm1, b) => {
-        assert.deepEqual(fm1.limits, { slots: 2, cap: 20000 });
+    await withFm1({ nusr: 2 }, async (fm1, b) => {
+        assert.deepEqual(fm1.limits, { slots: 2, cap: K.CAP_MAX });
         await rejects(fm1.send(2, good, 22050, "X"), "badslot");
-        await rejects(fm1.send(0, new Uint8Array(20001), 22050, "X"), "toobig", { cap: 20000 });
+        await rejects(fm1.send(0, new Uint8Array(K.CAP_MAX + 1), 22050, "X"), "toobig", { cap: K.CAP_MAX });
         const base = b.dev.seen.length;
         assert.equal(b.dev.seen.length, base);
     });
     // a device that reports more than we know: we stay at what we know
-    await withFm1({ capReported: 100000 }, async fm1 => { assert.equal(fm1.limits.cap, K.CAP); });
+    // protocol 2: the entry may take what the sample area holds
+    await withFm1({}, async fm1 => { assert.equal(fm1.limits.cap, K.CAP_MAX); });
     // one request at a time
     await withFm1({}, async fm1 => {
         const a = fm1.send(0, sound(0.5), 22050, "A");
@@ -1002,7 +1003,7 @@ test("nothing is sent that the firmware would refuse: the slot, the size, the ra
         await fm1.erase(2);
         assert.equal(b.dev.usrData[2], null);
         assert.ok(b.dev.flash.subarray(2 * USR_SIZE, 3 * USR_SIZE).every(x => x === 0xFF), "all nine sectors erased");
-        await rejects(fm1.erase(7), "badslot");
+        await rejects(fm1.erase(16), "badslot");
         b.dev.sqPlay = 1;
         await rejects(fm1.erase(1), "busy", { rc: 2 });
     });

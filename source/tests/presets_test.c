@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* KAWA's factory presets on this computer (firmware/gen/kawa_presets.h, from tools/gen_presets.py): the source list
- * (breaks, MY entries, then the presets), what smp_source gives for each, the names on the screen, and that a note
+ * (the MY entries, then the presets), what smp_source gives for each, the names on the screen, and that a note
  * on each preset sounds and ends. Exits non-zero on a failure.   tests/run_presets_test.sh */
 #define main kawa_host_main
 #include "../firmware/src/kawa.c"
@@ -23,14 +23,13 @@ int main(void)
     memset(&none, 0, sizeof none);
     printf("presets: %u, %u bytes of %u\n", (unsigned)PRE_N, (unsigned)PRE_BYTES, (unsigned)PRE_BUDGET);
     chk(PRE_BYTES <= PRE_BUDGET, "inside the budget", 0);
-    chk(SRC_N == BRK_N + NUSR + PRE_N && SRC_N <= 127u, "the source list fits an int8", SRC_N);
+    chk(SRC_N == NUSR + PRE_N && SRC_N <= 127u, "the source list fits an int8", SRC_N);
     chk(PRE_OFF[PRE_N] <= PRE_BYTES, "the pool holds them all", 0);
     for (i = 0; i < SRC_N; i++) {               /* every source in the list */
         int ok = smp_source(i, &d, &len, &rate);
-        if (i < BRK_N) chk(ok && len == BRK_LEN && rate == BRK_SR, "a break", i);
-        else if (i < BRK_N + NUSR) chk(!ok, "no user entry in the host test's flash", i);
+        if (i < NUSR) chk(!ok, "no user entry in the host test's flash", i);
         else {
-            uint32_t p = i - BRK_N - NUSR;
+            uint32_t p = i - NUSR;
             chk(ok, "a preset resolves", i);
             chk(len == PRE_OFF[p + 1] - PRE_OFF[p] && len > 64u, "its length", i);
             chk(rate >= 2000u && rate <= 48000u && rate == PRE_RATE[p], "its rate", i);
@@ -39,7 +38,7 @@ int main(void)
     }
     chk(!smp_source(SRC_N, &d, &len, &rate), "past the list: nothing", SRC_N);
     for (i = 0; i < PRE_N; i++) {               /* the name on the SOURCE line */
-        src_text((int32_t)(BRK_N + NUSR + i), s);
+        src_text((int32_t)(NUSR + i), s);
         chk(strcmp(s, PRE_NAME[i]) == 0 && s[0], "the name on the screen", i);
     }
     for (i = 0; i < PRE_N; i++) {               /* a note: it sounds, and it ends */
@@ -49,7 +48,7 @@ int main(void)
         memset(smp, 0, sizeof smp);
         memset(&prj.sed[0], 0, sizeof prj.sed[0]);
         prj.snd[0].engine = E_SAMPLER;
-        prj.snd[0].p[P_SRC] = (int8_t)(BRK_N + NUSR + i);
+        prj.snd[0].p[P_SRC] = (int8_t)(NUSR + i);
         sed_reset(&prj.sed[0]);
         smp_on(0, 60, &none);
         for (j = 0; j < 44100u * 3u / CHUNK; j++) {

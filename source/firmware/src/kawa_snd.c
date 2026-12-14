@@ -235,13 +235,6 @@ static uint8_t smp_next[NTRK];
 
 static int smp_source(uint32_t src, const uint8_t **d, uint32_t *len, uint32_t *rate)
 {
-    if (src < BRK_N) {
-        *d = BRK_DATA[src];
-        *len = BRK_LEN;
-        *rate = BRK_SR;
-        return 1;
-    }
-    src -= BRK_N;
     if (src >= NUSR) {                          /* a preset: in the firmware, any length and rate */
         src -= NUSR;
         if (src >= PRE_N) return 0;
@@ -258,8 +251,6 @@ static int smp_source(uint32_t src, const uint8_t **d, uint32_t *len, uint32_t *
     }
     return 0;
 }
-
-static int src_is_break(int32_t s) { return s >= 0 && s < (int32_t)BRK_N; }
 
 static uint32_t sed_at(uint32_t x, uint32_t len) { return (uint32_t)(((uint64_t)x * len) >> 16); }   /* 65536ths */
 
@@ -320,8 +311,6 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     v->gain = se->norm ? clampi(se->gain, 64, 4096) : 256;
     ratio = semi_ratio(semis);
     v->step = (((rate << 16) / 44100u) * (ratio >> 4)) >> 12;   /* the sample's rate, times the pitch */
-    if (p[P_FIT] && src_is_break(p[P_SRC]))     /* FIT: a break follows the tempo */
-        v->step = (uint32_t)(((uint64_t)v->step * (((uint32_t)prj.bpm << 16) / BRK_BPM)) >> 16);
     v->step0 = v->step;
     smp_retune(v, tk[t].tb_tr);
     v->g = 0;

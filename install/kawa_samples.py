@@ -177,7 +177,7 @@ def header(data, rate, name):
 
 
 def upload_frames(slot, data, rate, name):
-    yield "BEGIN", frame("BEGIN", bytes([slot]))
+    yield "BEGIN", frame("BEGIN", bytes([slot, -(-(len(data) + 0x100) // 0x1000)]))   # protocol 2: the sectors it takes
     for off in range(0, len(data), 256):
         yield "WRITE", frame("WRITE", bytes([slot, off & 0xFF, off >> 8 & 0xFF, off >> 16]) + data[off:off + 256])
     yield "END", frame("END", bytes([slot]) + header(data, rate, name))

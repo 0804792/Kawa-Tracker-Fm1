@@ -191,11 +191,17 @@ int main(void)
                    g_rowlen, ticks);
         }
     }
-    /* 7. the sample edit: the middle half of the break, its slices across it; a slice by hand; reverse; NORMALISE */
+    /* 7. the sample edit: the middle half of a sound (the first preset), its slices across it; a slice by hand; reverse; NORMALISE */
     fresh();
     {
         const smpv_t *v;
-        uint32_t len = BRK_LEN, a = (uint32_t)(((uint64_t)16384u * len) >> 16), b = (uint32_t)(((uint64_t)49152u * len) >> 16);
+        const uint8_t *pd;
+        uint32_t len, pr, a, b;
+        smp_source(NUSR, &pd, &len, &pr);
+        prj.snd[5].p[P_SRC] = (int8_t)NUSR;
+        prj.snd[5].p[P_SMODE] = 0;              /* slices */
+        a = (uint32_t)(((uint64_t)16384u * len) >> 16);
+        b = (uint32_t)(((uint64_t)49152u * len) >> 16);
         prj.sed[5].start = 16384;
         prj.sed[5].end = 49152;
         ev_push(EV_ON, 5, 1, 12, 0, 0);
@@ -223,13 +229,13 @@ int main(void)
     {                                           /* a quiet sound of the user's: NORMALISE lifts it */
         static uint8_t q[8000];
         uint32_t j;
-        for (j = 0; j < sizeof q; j++) {        /* a sine at about -18 dB, in the breaks' mu-law */
+        for (j = 0; j < sizeof q; j++) {        /* a sine at about -18 dB, in the firmware's mu-law */
             int32_t x = sine(j * 0x02000000u) / 8, best = 0, bd = 1 << 30, m;
             for (m = 0; m < 256; m++) { int32_t dd = BRK_ULAW[m] - x; if (dd < 0) dd = -dd; if (dd < bd) { bd = dd; best = m; } }
             q[j] = (uint8_t)best;
         }
         usr_put(0, q, sizeof q, 22050, "QUIET");
-        prj.snd[5].p[P_SRC] = (int8_t)BRK_N;
+        prj.snd[5].p[P_SRC] = 0;
         prj.snd[5].p[P_SMODE] = 1;
         sed_reset(&prj.sed[5]);
         prj.sed[5].norm = 1;

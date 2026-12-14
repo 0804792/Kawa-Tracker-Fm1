@@ -256,7 +256,8 @@ int main(void)
         for (d = 0; d < 6u; d++) {
             sedit_t *se = &prj.sed[5];
             prj_new();
-            sound_preset(5, preset_named(E_SAMPLE, d < 3u ? (int32_t)BRK_DEMO : (int32_t)BRK_N));
+            sound_preset(5, preset_named(E_SAMPLE, 0));
+            prj.snd[5].p[P_SRC] = (int8_t)(d < 3u ? NUSR + 2u : 0u);   /* a preset, or the user's LOUD */
             prj.snd[5].p[P_SDRIVE] = 15;
             prj.snd[5].p[P_VOL] = 15;
             prj.snd[5].p[P_SMODE] = (int8_t)(d & 1u);

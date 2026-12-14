@@ -29,14 +29,16 @@
 // ------------------------------------------------------------------ constants (kawa_core.c, kawa_sysex.c) ---
 
 const USR_SIZE = 0x9000, USR_DATA = 0x100;
-const CAP = USR_SIZE - USR_DATA;                      // 36608 B of sound: 1.66 s at 22050 Hz, 3.3 s at 11025 Hz
+const USR_NS = 37;                                    // sectors in the sample area (kawa_sysex.c USR_NS)
+const CAP = USR_SIZE - USR_DATA;                      // 36608 B of sound: a slot of KAWA 0.10, what INFO reports, and the default cut (1.66 s at 22050 Hz)
+const CAP_MAX = USR_NS * 0x1000 - USR_DATA;           // 151296 B: with protocol 2 one entry may take the whole sample area (6.9 s at 22050 Hz)
 const MAGIC = 0x504D534B;                             // "KSMP" (usr_hdr_t.magic)
 const RATE = 22050, RATES = [22050, 11025];           // the usual ones (the page's presets)
 const RATE_MIN = 2000, RATE_MAX = 48000;              // kawa_core.c USR_RATE_MIN / USR_RATE_MAX: what the firmware accepts
 const USR_SEC = 0x1000, PROTO = 2;
 const validRate = r => Number.isInteger(r) && r >= RATE_MIN && r <= RATE_MAX;
 const sectorsFor = len => Math.ceil((len + USR_DATA) / USR_SEC);   // sectors an entry of this length takes
-const NSLOTS = 4, NAME_MAX = 11, PACKET = 256, MIN_LEN = 64, HEADER_LEN = 36;
+const NSLOTS = 16, NAME_MAX = 11, PACKET = 256, MIN_LEN = 64, HEADER_LEN = 36;
 const SILENCE = 0.003, PEAK = 0.95, FADE = 64;        // kawa_samples.py prepare()
 const CMD = { INFO: 1, BEGIN: 2, WRITE: 3, END: 4, ERASE: 5, LIST: 6 };
 const CMD_NAME = ["", "INFO", "BEGIN", "WRITE", "END", "ERASE", "LIST"];
@@ -218,7 +220,7 @@ function header(data, rate, name) {                   // usr_hdr_t: magic, len, 
     return h;                                         // (rsv[2] stay 0)
 }
 function uploadFrames(slot, data, rate, name) {       // BEGIN, WRITE x n, END: kawa_samples.py upload_frames()
-    const out = [{ name: "BEGIN", off: 0, frame: frame(CMD.BEGIN, [slot]) }];
+    const out = [{ name: "BEGIN", off: 0, frame: frame(CMD.BEGIN, [slot, sectorsFor(data.length)]) }];
     for (let off = 0; off < data.length; off += PACKET) {
         const chunk = data.subarray(off, Math.min(data.length, off + PACKET));
         const args = new Uint8Array(4 + chunk.length);
@@ -236,7 +238,7 @@ function uploadFrames(slot, data, rate, name) {       // BEGIN, WRITE x n, END: 
 /* Everything the firmware would refuse is refused here first (kawa_sysex.c: slot < NUSR, len 64 .. USR_CAP,
  * rate 2000 .. 48000, WRITE <= 256 B at multiples of 256). Throws KawaError "badslot" / "badargs" / "toobig". */
 function validateUpload(slot, data, rate, name, limits) {
-    const slots = (limits && limits.slots) || NSLOTS, cap = Math.min((limits && limits.cap) || CAP, CAP);
+    const slots = (limits && limits.slots) || NSLOTS, cap = Math.min((limits && limits.cap) || CAP, CAP_MAX);
     if (!Number.isInteger(slot) || slot < 0 || slot >= slots) throw new KawaError("badslot", { slot });
     if (!(data instanceof Uint8Array)) throw new KawaError("badargs", { why: "the sound is not a byte array" });
     if (data.length < MIN_LEN) throw new KawaError("badargs", { why: "the sound is shorter than 64 bytes" });
@@ -387,7 +389,7 @@ function stream(src, rate) {
  *   silent  nothing above 0.003 anywhere: the Python tool would send (and amplify) it all the same; the page refuses
  *   start / total / kept   in samples at `rate`: where the kept part begins in the converted whole, its length */
 function prepare(src, o) {
-    const cap = Math.min((o && o.cap) || CAP, CAP), normalise = !(o && o.normalise === false);
+    const cap = Math.min((o && o.cap) || CAP, CAP_MAX), normalise = !(o && o.normalise === false);
     if (!src || !(src.rate >= 1)) throw new KawaError("decode", { why: "no sound in it" });
     /* keepRate: the file's own rate, kept as it is (no resampling) when the firmware takes it, else the nearest it does */
     const rate = o && o.keepRate ? Math.min(RATE_MAX, Math.max(RATE_MIN, Math.round(src.rate))) : ((o && o.rate) || RATE);
@@ -588,7 +590,7 @@ class Fm1 {
         this.name = (ports.inp && ports.inp.name) || "FM-1";
         this.busy = false;
     }
-    get limits() { return { slots: Math.min(this.info.slots, NSLOTS), cap: Math.min(this.info.cap, CAP) }; }
+    get limits() { return { slots: Math.min(this.info.slots, NSLOTS), cap: this.info.proto >= 2 && this.info.sectors ? Math.min(this.info.sectors, USR_NS) * USR_SEC - USR_DATA : Math.min(this.info.cap, CAP) }; }
     get gone() { return this.link.gone; }
     async _exclusive(fn) {
         if (this.busy) throw new Error("the FM-1 is busy with another request");
@@ -625,7 +627,7 @@ class Fm1 {
             let frames = 0, retries = 0, begun = false;
             const count = () => { frames++; retries += link.tries - 1; };
             try {
-                rcCheck(await link.ask(CMD.BEGIN, [slot], DELAY.begin, b => b.length >= 2 && b[1] === slot, o.signal), "BEGIN");
+                rcCheck(await link.ask(CMD.BEGIN, [slot, sectorsFor(data.length)], DELAY.begin, b => b.length >= 2 && b[1] === slot, o.signal), "BEGIN");
                 begun = true;
                 count();
                 if (o.onProgress) o.onProgress(0, n);
@@ -726,7 +728,7 @@ async function sendAll(fm1, jobs, hooks) {
 }
 
 return {
-    USR_SIZE, USR_DATA, USR_SEC, CAP, MAGIC, RATE, RATES, RATE_MIN, RATE_MAX, PROTO, sectorsFor, validRate, NSLOTS, NAME_MAX, PACKET, MIN_LEN, HEADER_LEN, SILENCE, PEAK, FADE,
+    USR_SIZE, USR_DATA, USR_SEC, CAP, CAP_MAX, MAGIC, RATE, RATES, RATE_MIN, RATE_MAX, PROTO, sectorsFor, validRate, NSLOTS, NAME_MAX, PACKET, MIN_LEN, HEADER_LEN, SILENCE, PEAK, FADE,
     CMD, CMD_NAME, RC, DELAY, PORT_RE, KawaError, ULAW,
     pack7, unpack7, frame, parseReply, crc32, headerName, header, uploadFrames, validateUpload,
     mulawByte, mulawToFloat, fromChannels, readWav, decodeWithBrowser, prepare, assertSendable, cleanName, nameFromFile,

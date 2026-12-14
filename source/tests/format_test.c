@@ -51,6 +51,13 @@ int main(void)
     CHECK(!memcmp(prj.name, want.name, 16), "demo-v4: the name");
     CHECK(prj.bpm == want.bpm && prj.song_len == want.song_len &&
           !memcmp(prj.song, want.song, want.song_len * sizeof prj.song[0]), "demo-v4: the song");
+    {   /* the old demo's track 6 played a break, which is gone: that track is left out of the comparison */
+        uint32_t pp, rr;
+        prj.snd[5] = want.snd[5];
+        for (pp = 0; pp < NPAT; pp++)
+            for (rr = 0; rr < NROW; rr++)
+                prj.pat[pp].c[rr][5] = want.pat[pp].c[rr][5];
+    }
     CHECK(!memcmp(prj.snd, want.snd, sizeof prj.snd) && !memcmp(prj.fmp, want.fmp, sizeof prj.fmp), "demo-v4: the sounds");
     CHECK(!memcmp(prj.pat, want.pat, sizeof prj.pat), "demo-v4: the patterns are not the demo's");
     v5_defaults_check("demo-v4");
@@ -107,15 +114,42 @@ int main(void)
     prj.grv.tick[0] = 8; prj.grv.tick[1] = 4; prj.grv.tick[2] = 6;
     prj_sanitize();
     sed_normalise(5);
-    CHECK(prj_save(3) == 0, "v5: the save failed");
+    CHECK(prj_save(3) == 0, "the save failed");
     want = prj;                                 /* (as saved: its slot, its CRC) */
-    CHECK(slot_valid(3, 0) == 5, "v5: not seen as format 5");
+    CHECK(slot_valid(3, 0) == (int)PRJ_VERSION, "format %u: not seen as it is", PRJ_VERSION);
     prj_new();
-    CHECK(prj_load(3) == 0, "v5: refused");
+    CHECK(prj_load(3) == 0, "refused");
     for (k = 0; k < sizeof prj && ((uint8_t *)&prj)[k] == ((uint8_t *)&want)[k]; k++)
         ;
-    CHECK(k == sizeof prj, "v5: did not come back as it was (byte %u of %u)", k, (unsigned)sizeof prj);
-    printf("4. format 5 (two columns, tables, sample edits, groove) comes back byte for byte: %s\n", fails ? "NO" : "ok");
+    CHECK(k == sizeof prj, "did not come back as it was (byte %u of %u)", k, (unsigned)sizeof prj);
+    printf("4. format %u (two columns, tables, sample edits, groove) comes back byte for byte: %s\n", PRJ_VERSION, fails ? "NO" : "ok");
+    /* 5. a project of format 5 (before the breaks went): its sources are moved down by six; a break plays the first preset */
+    {
+        uint8_t *fl = host_flash[2];
+        uint32_t body = prj_body(PRJ_VERSION), off, c = 0xFFFFFFFFu, h6 = 5u;
+        prj_new();
+        prj.snd[5].engine = E_SAMPLE;  prj.snd[5].p[P_SRC] = 3;           /* a break (ABYSSE) */
+        prj.snd[4].engine = E_SAMPLER; prj.snd[4].p[P_SRC] = 6 + 2;       /* MY 3 */
+        prj.snd[3].engine = E_SAMPLER; prj.snd[3].p[P_SRC] = 6 + 16 + 1;  /* the preset after the first */
+        prj.snd[0].engine = E_PULSE;   prj.snd[0].p[P_SRC] = 3;           /* (another engine's knob: left alone) */
+        CHECK(prj_save(2) == 0, "5: the save failed");
+        memcpy(fl + 4, &h6, 4);                 /* the header says 5 ... */
+        for (off = 0; off < body; off += 256u) {
+            uint32_t n = body - off < 256u ? body - off : 256u;
+            c = crc_step(c, fl + off, n);       /* ... and the CRC says so too */
+        }
+        c = ~c;
+        memcpy(fl + body, &c, 4);
+        CHECK(slot_valid(2, 0) == 5, "5: not seen as format 5 (%d)", slot_valid(2, 0));
+        prj_new();
+        CHECK(prj_load(2) == 0, "5: refused");
+        CHECK(prj.version == PRJ_VERSION, "5: now format %u", prj.version);
+        CHECK(prj.snd[5].p[P_SRC] == (int8_t)NUSR, "5: a break plays the first preset (%d)", prj.snd[5].p[P_SRC]);
+        CHECK(prj.snd[4].p[P_SRC] == 2, "5: MY 3 is source 2 (%d)", prj.snd[4].p[P_SRC]);
+        CHECK(prj.snd[3].p[P_SRC] == (int8_t)(NUSR + 1u), "5: a preset moved down by six (%d)", prj.snd[3].p[P_SRC]);
+        CHECK(prj.snd[0].p[P_SRC] == 3, "5: a pulse track's knob is left alone (%d)", prj.snd[0].p[P_SRC]);
+        printf("5. a format-5 project: breaks and entries renumbered: %s\n", fails ? "NO" : "ok");
+    }
     printf("sizes: cell %u B, pattern %u B, project %u B of a %u B slot\n", (unsigned)sizeof(cell_t),
            (unsigned)sizeof(pat_t), (unsigned)sizeof(project_t), SLOT_SIZE);
     if (fails) { printf("format_test: %d failures\n", fails); return 1; }

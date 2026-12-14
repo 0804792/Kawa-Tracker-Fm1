@@ -36,7 +36,7 @@ effects and a creative filter. The screen speaks English, French or Spanish.
   glide, roll, chance, delay, reverse, HOP, END…). Patterns of 16, 32 or 64 steps, chained into a song.
 - **Six tracks, each with an engine:** pulse, 4-bit wave, noise, 6-operator FM (one track), drum kit or sample.
   Factory sounds for all of them, an ADSR, an effect, an LFO and a modulation page on every sound.
-- **Made for chiptune and IDM:** 8 synthesised drum kits and 6 breaks to cut into 16 slices, a **table** on every
+- **Made for chiptune and IDM:** 8 synthesised drum kits and 17 starter samples (drums, bass, keys) to play or cut into 16 slices, a **table** on every
   track (a little sequence played inside each note: chip arpeggios, pitch drops, ratchets), a **groove** (7 5, 8 4…),
   Euclid, random and chop tools, 64 live effects in four banks (stutter, retrig, build-up…, and from
   K-GLITCH: DESTROY, BEAT and a realistic scratch, each with its intensity), an 11-type filter, an FX sequencer,

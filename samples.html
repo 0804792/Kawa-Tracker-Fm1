@@ -8,7 +8,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KAWA Sample Importer</title>
-<meta name="description" content="Put your own sounds (WAV, MP3, OGG, FLAC) into the four sample slots of your FM-1 running KAWA, from your browser, over USB.">
+<meta name="description" content="Put your own sounds (WAV, MP3, OGG, FLAC) into the sample entries of your FM-1 running KAWA, from your browser, over USB.">
 <meta name="theme-color" content="#120c24">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23120c24'/%3E%3Cpath d='M8 6h4v8l8-8h5l-9 9 9 11h-5l-7-8-1 1v7H8z' fill='%23ffde6e'/%3E%3C/svg%3E">
@@ -86,7 +86,7 @@ label.chk { display: flex; align-items: center; gap: .5rem; }
 .dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; background: #5b4f8a; margin-right: .5rem; vertical-align: baseline; }
 .dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
 
-/* the four slots of the FM-1 */
+/* the 16 entries of the FM-1 */
 .slots { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .slot { background: #150e2a; border: 1px solid var(--rule); border-radius: 12px; padding: 10px 12px; display: grid; gap: .2rem; align-content: start; min-height: 6.6rem; }
 .slot .sid { font: 700 .8rem/1 var(--mono); color: var(--gold); letter-spacing: .08em; }
@@ -191,7 +191,7 @@ body.dragging .overlay { display: grid; }
 
 <header>
   <h1>Put your own sounds into your <b>FM-1</b></h1>
-  <p class="lead">Drop WAV, MP3, OGG or FLAC files here, choose a slot (MY 1 to MY 4), and send them to your FM-1 over USB. The page makes them what KAWA stores: mono, 22 kHz, 8 bits, up to 1.66 seconds. Nothing leaves your computer.</p>
+  <p class="lead">Drop WAV, MP3, OGG or FLAC files here, choose an entry (MY 1 to MY 16), and send them to your FM-1 over USB. The page makes them what KAWA stores: mono, 22 kHz, 8 bits, about 1.66 seconds each (an entry takes only the 4 KB sectors it needs; the FM-1 holds 37 sectors in all). Nothing leaves your computer.</p>
 </header>
 
 <div id="fatal" class="msg err" role="alert" hidden>This page needs <code>install/websamples.js</code> next to it (it did not load). Open the page from the repository or the website, not on its own.</div>
@@ -214,7 +214,7 @@ body.dragging .overlay { display: grid; }
   </div>
   <p class="status" id="devstatus" role="status" aria-live="polite"><span class="dot"></span><span id="devtext">Not connected. You can prepare your sounds first and connect when you send.</span></p>
   <div id="devmsg" class="msg err" role="alert" hidden></div>
-  <ol class="slots" id="slots" aria-label="The four sample slots of the FM-1"></ol>
+  <ol class="slots" id="slots" aria-label="The sample entries of the FM-1"></ol>
   <details class="ports" id="ports">
     <summary>The FM-1 is not found? Choose its MIDI ports</summary>
     <div class="grid">
@@ -254,7 +254,7 @@ body.dragging .overlay { display: grid; }
     <summary>What happens to a sound, and how to use it</summary>
     <ul>
       <li>It is mixed to <strong>mono</strong> and brought to the <strong>rate</strong> you choose: 22 050 Hz as a start, a lower one for a longer, duller sound, a higher one for a brighter, shorter one, or <em>Original</em> to keep the file's own rate. WAV files are read by this page, exactly as <code>install/kawa_samples.py</code> does; other formats are decoded by your browser.</li>
-      <li>The <strong>silence before the sound</strong> is removed, the sound is <strong>normalised</strong> to 95 % (unless you untick <em>Normalise</em>), resampled to the rate you choose (<strong>2 to 48 kHz</strong>, or the file's own), cut to the slot (<strong>36 608 bytes</strong>: 1.66 s at 22 kHz, 3.3 s at 11 kHz, 0.76 s at 48 kHz) with a very short fade at the end, and stored as <strong>8-bit mu-law</strong>, like KAWA's own breaks. The waveform and <em>Play</em> show exactly that result.</li>
+      <li>The <strong>silence before the sound</strong> is removed, the sound is <strong>normalised</strong> to 95 % (unless you untick <em>Normalise</em>), resampled to the rate you choose (<strong>2 to 48 kHz</strong>, or the file's own), cut to <strong>36 608 bytes</strong> (the FM-1 shares 37 sectors of 4 KB between the entries, each takes what it needs: 1.66 s at 22 kHz, 3.3 s at 11 kHz, 0.76 s at 48 kHz) with a very short fade at the end, and stored as <strong>8-bit mu-law</strong>, like KAWA's own breaks. The waveform and <em>Play</em> show exactly that result.</li>
       <li>Name: up to 11 characters (A-Z, 0-9, space and <code>_ - . ! + #</code>). It is what the FM-1 shows.</li>
       <li>On the FM-1: a track's <strong>SOUND</strong> page (<kbd>EDIT</kbd>), engine <strong>SAMPLE</strong>, <strong>SOURCE</strong> = <strong>MY 1</strong> to <strong>MY 4</strong>.</li>
       <li>The samples live in the FM-1's flash: they stay when it is switched off, and are not part of a project file.</li>
@@ -408,7 +408,7 @@ async function connect() {
                 renderItems();
             }
         };
-        devStatus("Connected to " + fm1.name + ": KAWA " + (fm1.info.version || "") + ", " + fm1.limits.slots + " slots of " + fm1.limits.cap + " bytes.", true);
+        devStatus("Connected to " + fm1.name + ": KAWA " + (fm1.info.version || "") + ", " + fm1.limits.slots + " slots, up to " + fm1.limits.cap + " bytes.", true);
         $("refresh").disabled = false;
         try { await readSlots(); } catch (e) { say($("devmsg"), "Connected, but the slots could not be read: " + e.message, "err"); renderSlots(); }
         if (fm1.limits.cap < K.CAP) await Promise.all(items.map(rebuild));       // a device with smaller slots: cut to what it holds

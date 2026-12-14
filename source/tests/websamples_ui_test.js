@@ -113,7 +113,7 @@ test("the page loads alone: nothing from the network, no error, Send waits for a
     assert.equal(await page.title(), "KAWA Sample Importer");
     assert.equal(await page.locator("#send").isDisabled(), true);
     assert.match(await page.locator("#why").innerText(), /Add a sound first/);
-    assert.equal(await page.locator("#slots li").count(), 4);
+    assert.equal(await page.locator("#slots li").count(), 16);
     assert.deepEqual(seen.external, []);
     assert.deepEqual(seen.errors, []);
     assert.ok(seen.requests.some(u => u.endsWith("/install/websamples.js")), "the script is the repository's own");
@@ -190,8 +190,8 @@ test("Send to my FM-1: connect, read the slots, send three sounds, the FM-1 hold
     await settled(page, 3);
     await page.locator("#connect").click();
     await page.waitForFunction(() => /Connected to FM-1/.test(document.getElementById("devtext").textContent));
-    assert.match(await page.locator("#devtext").innerText(), /KAWA 0\.4, 4 slots of 36608 bytes/);
-    assert.equal(await page.locator("#slots li.empty").count(), 4, "all four empty");
+    assert.match(await page.locator("#devtext").innerText(), /KAWA 0\.4, 16 slots, up to 151296 bytes/);
+    assert.equal(await page.locator("#slots li.empty").count(), 16, "all four empty");
     await page.locator("#send").click();
     await page.waitForFunction(() => /^Done: 3 sounds sent/.test(document.getElementById("summary").textContent), null, { timeout: 15000 });
     assert.match(await page.locator("#summary").innerText(), /SOURCE = MY 1, MY 2, MY 3/);

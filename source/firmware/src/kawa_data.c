@@ -10,7 +10,7 @@ static int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : 
 static const char *const LANG_CODE[LANG_N] = {"FR", "EN", "ES"};
 
 /* ---- engines: each of the eight tracks plays one, picked with its sound (SOUND, PRESETS) */
-#define SRC_N (BRK_N + NUSR + PRE_N)          /* the sources: the breaks, then the entries (MY 1 ..), then the presets (kawa_presets.h) */
+#define SRC_N (NUSR + PRE_N)                  /* the sources: the entries (MY 1 ..), then the presets (kawa_presets.h) */
 #define NUSR 16u                               /* the user samples, entries of any size (kawa_sysex.c) */
 #define NTRK 6u                                /* six tracks: the FM-1's audio interrupt keeps a wide margin */
 enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_SAMPLER, E_N };
@@ -156,7 +156,7 @@ static const pdesc_t PDESC[E_N][NPARAM] = {
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0}, PD_NONE, PD_NONE,
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
     {{PDN("SOURCE", "SOURCE", "FUENTE"), 0, (int8_t)(SRC_N - 1u), K_SRC, 0}, {PDN("MODE", "MODE", "MODO"), 0, 1, K_LIST, L_SMODE},
-     {PDN("ACCORD", "TUNE", "AFINA"), -12, 12, K_SIGN, 0}, {PDN("CALE", "FIT", "AJUSTE"), 0, 1, K_LIST, L_ONOFF},
+     {PDN("ACCORD", "TUNE", "AFINA"), -12, 12, K_SIGN, 0}, PD_NONE,
      {PDN("DUREE", "LENGTH", "LARGO"), 0, 11, K_LIST, L_DUR}, {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0},
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
@@ -236,25 +236,17 @@ static const preset_t PRESETS[] = {
     {{"KIT SNES", "SNES KIT", "KIT SNES"}, E_KIT, {6, 0, 0, 0, 0, 15, 0, 0}, {0, 15, 15, 15}},
     {{"KIT PERCUS", "PERCUSSION KIT", "KIT PERCUSION"}, E_KIT, {7, 0, 0, 0, 0, 15, 0, 0}, {0, 15, 15, 15}},
     {{"KIT GABBER", "GABBER KIT", "KIT GABBER"}, E_KIT, {2, 2, 2, 12, 0, 13, 0, 0}, {0, 15, 15, 15}},
-    {{"SOLEIL", "SOLEIL", "SOLEIL"}, E_SAMPLE, {0, 0, 0, 1, 11, 2, 0, 15}, {0, 15, 15, 2}},      /* ride, live room */
-    {{"GRELOT", "GRELOT", "GRELOT"}, E_SAMPLE, {1, 0, 0, 1, 11, 2, 0, 15}, {0, 15, 15, 2}},      /* 70s funk, 16th hats */
-    {{"TENDU", "TENDU", "TENDU"}, E_SAMPLE, {2, 0, 0, 1, 11, 2, 0, 15}, {0, 15, 15, 2}},         /* dry, tight, claps */
-    {{"ABYSSE", "ABYSSE", "ABYSSE"}, E_SAMPLE, {3, 0, 0, 1, 11, 2, 0, 15}, {0, 15, 15, 2}},      /* ragga jungle, sub */
-    {{"MAMBO", "MAMBO", "MAMBO"}, E_SAMPLE, {4, 0, 0, 1, 11, 2, 0, 15}, {0, 15, 15, 2}},         /* congas, bongos, bell */
-    {{"GRENIER", "GRENIER", "GRENIER"}, E_SAMPLE, {5, 0, 0, 1, 11, 2, 0, 15}, {0, 15, 15, 2}},   /* hip hop swing, dusty */
-    {{"ABYSSE SALE", "ABYSSE DIRTY", "ABYSSE SUCIO"}, E_SAMPLE, {3, 0, 0, 1, 11, 10, 3, 12}, {0, 15, 15, 2}},
-    {{"TENDU COURT", "TENDU SHORT", "TENDU CORTO"}, E_SAMPLE, {2, 0, 0, 1, 3, 2, 0, 15}, {0, 15, 15, 1}},
-    {{"MON SAMPLE 1", "MY SAMPLE 1", "MI SAMPLE 1"}, E_SAMPLE, {(int8_t)(BRK_N + 0u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
-    {{"MON SAMPLE 2", "MY SAMPLE 2", "MI SAMPLE 2"}, E_SAMPLE, {(int8_t)(BRK_N + 1u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
-    {{"MON SAMPLE 3", "MY SAMPLE 3", "MI SAMPLE 3"}, E_SAMPLE, {(int8_t)(BRK_N + 2u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
-    {{"MON SAMPLE 4", "MY SAMPLE 4", "MI SAMPLE 4"}, E_SAMPLE, {(int8_t)(BRK_N + 3u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
-    {{"ECHANT 1", "SAMPLER 1", "SAMPLER 1"}, E_SAMPLER, {(int8_t)(BRK_N + 0u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
-    {{"ECHANT 2", "SAMPLER 2", "SAMPLER 2"}, E_SAMPLER, {(int8_t)(BRK_N + 1u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
-    {{"ECHANT 3", "SAMPLER 3", "SAMPLER 3"}, E_SAMPLER, {(int8_t)(BRK_N + 2u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
-    {{"ECHANT 4", "SAMPLER 4", "SAMPLER 4"}, E_SAMPLER, {(int8_t)(BRK_N + 3u), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"MON SAMPLE 1", "MY SAMPLE 1", "MI SAMPLE 1"}, E_SAMPLE, {0, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"MON SAMPLE 2", "MY SAMPLE 2", "MI SAMPLE 2"}, E_SAMPLE, {1, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"MON SAMPLE 3", "MY SAMPLE 3", "MI SAMPLE 3"}, E_SAMPLE, {2, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"MON SAMPLE 4", "MY SAMPLE 4", "MI SAMPLE 4"}, E_SAMPLE, {3, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    PRE_SOUND_ROWS                                  /* the factory presets, one sound each (kawa_presets.h) */
+    {{"ECHANT 1", "SAMPLER 1", "SAMPLER 1"}, E_SAMPLER, {0, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"ECHANT 2", "SAMPLER 2", "SAMPLER 2"}, E_SAMPLER, {1, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"ECHANT 3", "SAMPLER 3", "SAMPLER 3"}, E_SAMPLER, {2, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"ECHANT 4", "SAMPLER 4", "SAMPLER 4"}, E_SAMPLER, {3, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
 };
 #define KIT_DEMO 6                              /* the demo's kit (its first knob): SNES */
-#define BRK_DEMO 3                              /* the demo's break: ABYSSE (the boss is breakcore) */
 #define NPRESET ((uint8_t)(sizeof(PRESETS) / sizeof(PRESETS[0])))
 /* each track's sound on a new project (an index in PRESETS) */
 static const uint8_t TRK_ENGINE0[NTRK] = {E_PULSE, E_FM, E_WAVE, E_NOISE, E_KIT, E_SAMPLE};   /* a new project: lead, */
