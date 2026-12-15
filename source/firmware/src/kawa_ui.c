@@ -860,7 +860,7 @@ static void draw_smp(uint32_t t, uint16_t col, int edit)
         return;
     }
     sed_slices_px(se, sx);
-    if (v) playing = (v->pos >> 16) * 224u / len;
+    if (v) playing = (v->pos >> SMP_Q) * 224u / len;
     for (x = 0; x < 224u; x++) {
         int32_t h = wv_peak[x] * 34 / 64, in = (int32_t)x >= a && (int32_t)x < b;
         while (k < 15u && (int32_t)x >= sx[k + 1u]) k++;
@@ -1088,9 +1088,9 @@ static void sli_cards(uint32_t t, uint32_t sp)
             else str_cat(s, TR("NON", "OFF", "NO"));
             num = se->rev;
         } else if (sp == SP_SON2 && i == 0u) {
-            static const char *const PLAY_TXT[3] = {"SMOOTH", "HOLD", "AMIGA"};
+            static const char *const PLAY_TXT[3] = {"OFF", "ON", "AMIGA"};   /* ALIAS: off = smooth, on = no interpolation, AMIGA: and its low-pass */
             uint32_t pl = prj.snd[t].pad > 2u ? 0u : prj.snd[t].pad;
-            nm = TR("LECTURE", "PLAY", "LECTURA");
+            nm = "ALIAS";
             str_cat(s, PLAY_TXT[pl]);
             num = (int32_t)pl;
             den = 2;

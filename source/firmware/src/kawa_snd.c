@@ -227,10 +227,11 @@ static void fm_build(uint32_t t)                /* main loop: the FM track's pat
 typedef struct {
     uint8_t on, rev, crush, play;               /* play: 0 SMOOTH, 1 HOLD, 2 AMIGA */
     const uint8_t *d;
-    uint32_t pos, step, step0, lo, hi;          /* Q16, in the sample's frames; step0: without the table's pitch */
+    uint32_t pos, step, step0, lo, hi;          /* Q14, in the sample's frames (up to 262,143 of them); step0: without the table's pitch */
     int32_t g, gtgt, gstep, fade_at, rel, drive, gain, lp;   /* gain: the edit's NORMALISE, Q8 */
 } smpv_t;
 static const uint8_t FIT_BEATS[5] = {0, 1, 4, 8, 16};   /* FIT: off, 1 beat, 1 bar, 2 bars, 4 bars */
+#define SMP_Q 14u                               /* the bits after the point of a position and a step */
 static smpv_t smp[NTRK][2];
 static uint8_t smp_next[NTRK];
 
@@ -293,7 +294,7 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
         if (s0 < a) s0 = a;
         e = se->manual ? (sl + 1u < sn ? sed_at(se->sl[sl + 1u], len) : b) : a + ((sl + 1u) * (b - a)) / sn;   /* the slice's own end */
         if (e > b || e < s0) e = b;
-        s1 = q ? s0 + (q * w) / (4u * sn) : (rev ? e : b);   /* LENGTH: quarters of a slice; ALL runs on to the end, but a slice played backwards is only itself */
+        s1 = q ? s0 + (q * w) / (4u * sn) : e;   /* LENGTH: quarters of a slice; ALL (the setting nobody can change now): the slice itself, forwards or back */
         if (p[P_FIT] > 0 && p[P_FIT] < 5)       /* FIT: the edit (START to END) lasts 1 beat, 1, 2 or 4 bars: the speed follows the tempo */
             fit = g_rowlen * 4u * FIT_BEATS[p[P_FIT]];
     } else {                                    /* notes: from the start, C4 = as recorded */
@@ -310,18 +311,18 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     if (trick(k, FX_OFS, &sv) && s1 > s0)       /* OFS: further in */
         s0 += (uint32_t)clampi(sv, 0, 15) * ((s1 - s0) >> 4);
     v->d = d;
-    v->lo = s0 << 16;
-    v->hi = s1 << 16;
+    v->lo = s0 << SMP_Q;
+    v->hi = s1 << SMP_Q;
     v->rev = (uint8_t)rev;
     v->pos = v->rev ? v->hi : v->lo;
     v->gain = se->norm ? clampi(se->gain, 64, 4096) : 256;
     ratio = semi_ratio(semis);
     if (fit) {                                  /* (32-bit: the edit is under 1M frames) */
-        uint32_t fs = b - a < 65536u ? ((b - a) << 16) / fit : (((b - a) << 12) / fit) << 4;
+        uint32_t fs = b - a < 131072u ? ((b - a) << SMP_Q) / fit : (((b - a) << 12) / fit) << 2;   /* (32-bit: no division bigger than that in the interrupt) */
         v->step = (fs * (ratio >> 4)) >> 12;
         if (!v->step) v->step = 1u;
     } else
-        v->step = (((rate << 16) / 44100u) * (ratio >> 4)) >> 12;   /* the sample's rate, times the pitch */
+        v->step = (((rate << SMP_Q) / 44100u) * (ratio >> 4)) >> 12;   /* the sample's rate, times the pitch */
     v->step0 = v->step;
     smp_retune(v, tk[t].tb_tr);
     v->g = 0;
@@ -350,7 +351,7 @@ static void smp_chunk(smpv_t *v, int32_t *out)
         v->gstep = -(32767 / (v->rel * 260 + 32) + 1);
     }
     for (i = 0; i < CHUNK; i++) {
-        uint32_t k = v->pos >> 16, f = (v->pos >> 2) & 0x3FFFu;
+        uint32_t k = v->pos >> SMP_Q, f = v->pos & 0x3FFFu;
         int32_t x0 = BRK_ULAW[d[k]], x1 = BRK_ULAW[d[k + 1u]], s;
         if (v->play) {                          /* HOLD: no interpolation (the aliasing is the point); AMIGA: and the fixed low-pass, ~4.9 kHz */
             s = x0;

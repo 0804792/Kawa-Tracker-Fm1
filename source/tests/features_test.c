@@ -207,11 +207,11 @@ int main(void)
         ev_push(EV_ON, 5, 1, 12, 0, 0);
         block();
         v = &smp[5][smp_next[5] ^ 1u];
-        CHECK((v->lo >> 16) == a, "7. slice 1 starts at %u (want %u)", v->lo >> 16, a);
+        CHECK((v->lo >> SMP_Q) == a, "7. slice 1 starts at %u (want %u)", v->lo >> SMP_Q, a);
         ev_push(EV_ON, 5, 16, 12, 0, 0);
         block();
         v = &smp[5][smp_next[5] ^ 1u];
-        CHECK((v->lo >> 16) == a + ((15u * (b - a)) >> 4), "7. slice 16 starts at %u (want %u)", v->lo >> 16,
+        CHECK((v->lo >> SMP_Q) == a + ((15u * (b - a)) >> 4), "7. slice 16 starts at %u (want %u)", v->lo >> SMP_Q,
               a + ((15u * (b - a)) >> 4));
         prj.sed[5].manual = 1;
         for (k = 0; k < 16u; k++) prj.sed[5].sl[k] = (uint16_t)(16384u + k * 2048u);
@@ -222,9 +222,14 @@ int main(void)
         ev_push(EV_ON, 5, 4, 12, 0, 0);
         block();
         v = &smp[5][smp_next[5] ^ 1u];
-        CHECK((v->lo >> 16) == (uint32_t)(((uint64_t)30000u * len) >> 16) && v->rev, "7. slice 4 by hand at %u, reverse %u",
-              v->lo >> 16, v->rev);
-        CHECK((v->hi >> 16) == (uint32_t)(((uint64_t)prj.sed[5].sl[4] * len) >> 16), "7. a slice played backwards ends at the next slice (%u), not at the end of the sound", v->hi >> 16);
+        CHECK((v->lo >> SMP_Q) == (uint32_t)(((uint64_t)30000u * len) >> 16) && v->rev, "7. slice 4 by hand at %u, reverse %u",
+              v->lo >> SMP_Q, v->rev);
+        CHECK((v->hi >> SMP_Q) == (uint32_t)(((uint64_t)prj.sed[5].sl[4] * len) >> 16), "7. a slice played backwards ends at the next slice (%u), not at the end of the sound", v->hi >> SMP_Q);
+        prj.sed[5].rev = 0;
+        ev_push(EV_ON, 5, 4, 12, 0, 0);
+        block();
+        v = &smp[5][smp_next[5] ^ 1u];
+        CHECK((v->hi >> SMP_Q) == (uint32_t)(((uint64_t)prj.sed[5].sl[4] * len) >> 16), "7. a slice played forwards ends at the next slice too (%u), not at the end of the sound", v->hi >> SMP_Q);
         printf("7. the edit: slice 1 at %u, slice 16 at %u, slice 4 by hand at %u, reversed\n", a, a + ((15u * (b - a)) >> 4),
                (uint32_t)(((uint64_t)30000u * len) >> 16));
     }
@@ -251,7 +256,7 @@ int main(void)
             ev_push(EV_ON, 5, 1, 12, 0, 0);
             block();
             v = &smp[5][smp_next[5] ^ 1u];
-            played = ((uint64_t)v->step * (uint64_t)g_rowlen * 4u * BEATS[f]) >> 16;   /* frames of the edit that the fit time plays */
+            played = ((uint64_t)v->step * (uint64_t)g_rowlen * 4u * BEATS[f]) >> SMP_Q;   /* frames of the edit that the fit time plays */
             CHECK(played > (uint64_t)(b - a) * 995u / 1000u && played < (uint64_t)(b - a) * 1005u / 1000u,
                   "7. FIT %u: %u frames in the time, the edit is %u", f, (unsigned)played, b - a);
         }
@@ -259,8 +264,45 @@ int main(void)
         ev_push(EV_ON, 5, 1, 12, 0, 0);
         block();
         v = &smp[5][smp_next[5] ^ 1u];
-        CHECK(v->step == (((pr << 16) / 44100u) * (semi_ratio(0) >> 4)) >> 12, "7. FIT off: the sound's own speed");
+        CHECK(v->step == (((pr << SMP_Q) / 44100u) * (semi_ratio(0) >> 4)) >> 12, "7. FIT off: the sound's own speed");
         printf("7. FIT: 1 beat, 1, 2 and 4 bars each last as long as they should (within 0.5%%)\n");
+    }
+    {                                           /* a long sound (140,000 frames: more than 16 bits of them): every slice starts where it should and plays on */
+        static uint8_t big[140000];
+        smpv_t *v;
+        uint32_t n, a, w, s, played = 0, k;
+        for (n = 0; n < sizeof big; n++) big[n] = (uint8_t)(n * 7u);
+        usr_hdr[1].magic = USR_MAGIC; usr_hdr[1].len = sizeof big; usr_hdr[1].rate = 22050; usr_hdr[1].name[0] = 'B'; usr_hdr[1].name[1] = 0;
+        usr_data[1] = big;
+        prj.snd[5].p[P_SRC] = 1;
+        prj.snd[5].p[P_SMODE] = 0;
+        prj.snd[5].p[P_LEN] = 11;
+        prj.snd[5].p[P_FIT] = 0;
+        prj.snd[5].p[P_STUNE] = 0;
+        prj.sed[5].manual = 0;
+        prj.sed[5].rev = 0;
+        prj.sed[5].start = 0;
+        prj.sed[5].end = 65535;
+        prj.sed[5].pad = 0;
+        sed_fix(&prj.sed[5]);
+        for (s = 0; s < 16u; s += 5u) {
+            ev_push(EV_ON, 5, s + 1u, 12, 0, 0);
+            block();
+            v = &smp[5][smp_next[5] ^ 1u];
+            a = (s * sizeof big) / 16u;
+            CHECK((v->lo >> SMP_Q) + 1u >= a && (v->lo >> SMP_Q) <= a + 1u, "7. long sound: slice %u starts at %u (want %u)", s + 1u, v->lo >> SMP_Q, a);
+            w = ((s + 1u) * sizeof big) / 16u - a;
+            CHECK(((v->hi - v->lo) >> SMP_Q) + 2u >= w && ((v->hi - v->lo) >> SMP_Q) <= w + 2u, "7. long sound: slice %u is %u frames (want %u)", s + 1u, (v->hi - v->lo) >> SMP_Q, w);
+            played = 0;
+            for (k = 0; k < 400u && smp[5][smp_next[5] ^ 1u].on; k++) {   /* it plays on, to the end of its own slice */
+                block();
+                played += 1u;
+            }
+            CHECK(played * BLK >= w * 2u * 95u / 100u && played * BLK <= w * 2u * 105u / 100u + BLK, "7. long sound: slice %u played %u frames (want about %u)", s + 1u, played * BLK, w * 2u);
+        }
+        usr_data[1] = 0;
+        usr_hdr[1].len = 0;
+        printf("7. a sound of 140,000 frames: the slices start where they should\n");
     }
     {                                           /* PLAY: SMOOTH interpolates, HOLD does not, AMIGA is HOLD through a low-pass */
         static uint8_t sq[4096];
@@ -271,8 +313,8 @@ int main(void)
         for (i = 0; i < 4096u; i++) sq[i] = (uint8_t)((i & 1u) ? 0xFFu : 0x7Fu);   /* a hard square at its top rate */
         for (m = 0; m < 3u; m++) {
             memset(&vs, 0, sizeof vs);
-            vs.on = 1; vs.d = sq; vs.lo = 0; vs.hi = 4000u << 16; vs.pos = 2u << 16;
-            vs.step = 0x8000u; vs.step0 = vs.step;                      /* half a frame a sample */
+            vs.on = 1; vs.d = sq; vs.lo = 0; vs.hi = 4000u << SMP_Q; vs.pos = 2u << SMP_Q;
+            vs.step = 1u << (SMP_Q - 1u); vs.step0 = vs.step;                      /* half a frame a sample */
             vs.g = 32767; vs.gtgt = 32767; vs.gstep = 0; vs.rel = 2; vs.drive = 1; vs.gain = 256; vs.play = (uint8_t)m;
             memset(o[m], 0, sizeof o[m]);
             smp_chunk(&vs, o[m]);
