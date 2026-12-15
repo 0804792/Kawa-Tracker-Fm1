@@ -266,7 +266,7 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     const sedit_t *se = &prj.sed[t];
     smpv_t *v = &smp[t][smp_next[t]], *o = &smp[t][smp_next[t] ^ 1u];
     const uint8_t *d;
-    uint32_t len, rate, s0, s1, a, b, ratio, q = DUR_Q[clampi(p[P_LEN], 0, 11)];
+    uint32_t len, rate, s0, s1, a, b, ratio, q = DUR_Q[clampi(p[P_LEN], 0, 11)], rev;
     int32_t sv, semis = p[P_STUNE] + ((lv_mask >> t & 1u) ? lv_transpose : 0) + (trick(k, FX_PITCH, &sv) ? sv : 0) + smp_extra;
     smp_extra = 0;
     if (!smp_source((uint32_t)clampi(p[P_SRC], 0, SRC_N - 1), &d, &len, &rate))
@@ -278,8 +278,9 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     b = se->end >= 65535u ? len : sed_at(se->end, len);
     if (a + 64u > b)
         a = b > 64u ? b - 64u : 0u;
+    rev = (trick(k, FX_REV, &sv) ? 1u : 0u) ^ (se->rev ? 1u : 0u);       /* REV: the other way */
     if (note_mode(t) == NM_SLICE) {                      /* slices: 16 across it, or where the edit put them */
-        uint32_t sn = sed_n(se), sl = note % sn, w;
+        uint32_t sn = sed_n(se), sl = note % sn, w, e;
         if (se->manual) {
             s0 = sed_at(se->sl[sl], len);
             w = sl + 1u < sn ? sed_at(se->sl[sl + 1u], len) : b;
@@ -289,7 +290,9 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
             s0 = a + (sl * w) / sn;
         }
         if (s0 < a) s0 = a;
-        s1 = q ? s0 + (q * w) / (4u * sn) : b;       /* LENGTH: quarters of a slice */
+        e = se->manual ? (sl + 1u < sn ? sed_at(se->sl[sl + 1u], len) : b) : a + ((sl + 1u) * (b - a)) / sn;   /* the slice's own end */
+        if (e > b || e < s0) e = b;
+        s1 = q ? s0 + (q * w) / (4u * sn) : (rev ? e : b);   /* LENGTH: quarters of a slice; ALL runs on to the end, but a slice played backwards is only itself */
     } else {                                    /* notes: from the start, C4 = as recorded */
         s0 = a;
         s1 = b;
@@ -306,7 +309,7 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     v->d = d;
     v->lo = s0 << 16;
     v->hi = s1 << 16;
-    v->rev = (uint8_t)((trick(k, FX_REV, &sv) ? 1u : 0u) ^ (se->rev ? 1u : 0u));   /* REV: the other way */
+    v->rev = (uint8_t)rev;
     v->pos = v->rev ? v->hi : v->lo;
     v->gain = se->norm ? clampi(se->gain, 64, 4096) : 256;
     ratio = semi_ratio(semis);

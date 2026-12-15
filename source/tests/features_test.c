@@ -217,12 +217,14 @@ int main(void)
         for (k = 0; k < 16u; k++) prj.sed[5].sl[k] = (uint16_t)(16384u + k * 2048u);
         prj.sed[5].sl[3] = 30000;
         prj.sed[5].rev = 1;
+        prj.snd[5].p[P_LEN] = 11;               /* LENGTH: ALL */
         sed_fix(&prj.sed[5]);
         ev_push(EV_ON, 5, 4, 12, 0, 0);
         block();
         v = &smp[5][smp_next[5] ^ 1u];
         CHECK((v->lo >> 16) == (uint32_t)(((uint64_t)30000u * len) >> 16) && v->rev, "7. slice 4 by hand at %u, reverse %u",
               v->lo >> 16, v->rev);
+        CHECK((v->hi >> 16) == (uint32_t)(((uint64_t)prj.sed[5].sl[4] * len) >> 16), "7. a slice played backwards ends at the next slice (%u), not at the end of the sound", v->hi >> 16);
         printf("7. the edit: slice 1 at %u, slice 16 at %u, slice 4 by hand at %u, reversed\n", a, a + ((15u * (b - a)) >> 4),
                (uint32_t)(((uint64_t)30000u * len) >> 16));
     }
