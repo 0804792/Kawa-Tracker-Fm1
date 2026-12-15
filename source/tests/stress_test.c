@@ -261,7 +261,8 @@ int main(void)
             prj.snd[5].p[P_SDRIVE] = 15;
             prj.snd[5].p[P_VOL] = 15;
             prj.snd[5].p[P_SMODE] = (int8_t)(d & 1u);
-            prj.snd[5].p[P_FIT] = 1;
+            prj.snd[5].p[P_FIT] = (int8_t)(1 + d % 4u);
+            prj.snd[5].pad = (uint8_t)(d % 3u);
             se->norm = 1;
             se->gain = 4096;
             se->rev = (uint8_t)(d % 3u != 0u);

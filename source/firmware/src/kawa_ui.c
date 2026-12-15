@@ -1037,12 +1037,13 @@ static void draw_table(uint32_t t, uint16_t col)
 }
 
 /* CHOP (the slice engine): where the chop starts (MOVE, FINE), how many slices, how long a hit lasts */
+static const char *const FIT_TXT[5] = {"OFF", "1 BEAT", "1 BAR", "2 BARS", "4 BARS"};
 static void chop_cards(uint32_t t)
 {
     const sedit_t *se = &prj.sed[t];
     char n[12], pos[12], cnt[12];
-    const char *nm[3], *val[3];
-    int32_t num[3], den[3];
+    const char *nm[4], *val[4];
+    int32_t num[4], den[4];
     uint32_t i, v = se_cur == 0u ? se->start : se_cur == 1u ? se->end : se->sl[se_cur - 1u];
     sed_mark_text(t, n, pos);
     cnt[0] = 0;
@@ -1050,24 +1051,27 @@ static void chop_cards(uint32_t t)
     nm[0] = TR("DEPLACE", "MOVE", "MOVER");
     nm[1] = TR("PRECIS", "FINE", "FINO");
     nm[2] = TR("COUPES", "SLICES", "CORTES");
+    nm[3] = "FIT";
     val[0] = n;
     val[1] = pos;
     val[2] = cnt;
+    val[3] = FIT_TXT[clampi(prj.snd[t].p[P_FIT], 0, 4)];
     num[0] = num[1] = (int32_t)(v >> 8);
     den[0] = den[1] = 255;
     num[2] = (int32_t)sed_n(se) - 1;
     den[2] = 15;
+    num[3] = clampi(prj.snd[t].p[P_FIT], 0, 4);
+    den[3] = 4;
     for (i = 0; i < 4u; i++) {
         if (g_vis(144, 80)) {
             g_rect((int32_t)i * 60, 144, 60, 80, C_BG);
-            card(i, 1 + (int32_t)i * 60, 146, 76, i < 3u ? nm[i] : "", i < 3u ? val[i] : "", i < 3u ? num[i] : 0, i < 3u ? den[i] : 0);
+            card(i, 1 + (int32_t)i * 60, 146, 76, nm[i], val[i], num[i], den[i]);
         }
-        if (i < 3u) hint(i, nm[i], "", val[i]);
-        else hint_none(i);
+        hint(i, nm[i], "", val[i]);
     }
 }
 /* the SAMPLE engine's SOUND and SOUND 2 (both modes): most knobs are the usual parameters, one is the sample edit's
- * SOUND: SOURCE, MODE, TUNE, REVERSE.   SOUND 2: (PLAY: not yet), DRIVE, CRUSH, TONE */
+ * SOUND: SOURCE, MODE, TUNE, REVERSE.   SOUND 2: PLAY, DRIVE, CRUSH, TONE */
 static void sli_cards(uint32_t t, uint32_t sp)
 {
     const sedit_t *se = &prj.sed[t];
@@ -1083,7 +1087,14 @@ static void sli_cards(uint32_t t, uint32_t sp)
             if (se->rev) str_cat(s, TR("OUI", "ON", "SI"));
             else str_cat(s, TR("NON", "OFF", "NO"));
             num = se->rev;
-        } else if (!(sp == SP_SON2 && i == 0u)) {
+        } else if (sp == SP_SON2 && i == 0u) {
+            static const char *const PLAY_TXT[3] = {"SMOOTH", "HOLD", "AMIGA"};
+            uint32_t pl = prj.snd[t].pad > 2u ? 0u : prj.snd[t].pad;
+            nm = TR("LECTURE", "PLAY", "LECTURA");
+            str_cat(s, PLAY_TXT[pl]);
+            num = (int32_t)pl;
+            den = 2;
+        } else {
             uint32_t k = sp == SP_SON1 ? i : 4u + i;
             const pdesc_t *d = &PDESC[e][k];
             if (d->name[0]) {
@@ -2172,9 +2183,9 @@ static const help_t HELP_SMP[LANG_N] = {
     {{"NEXT PAGE", "TRACK", "START END SLICE"}, {"K1: MOVE  K2: FINE", "K3 K4: FREE", "ARP: EVEN SLICES"}},
     {{"PAG. SIGUIENTE", "PISTA", "INICIO FIN CORTE"}, {"K1: MOVER  K2: FINO", "K3 K4: LIBRES", "ARP: CORTES IGUALES"}}};
 static const help_t HELP_CHOP[LANG_N] = {
-    {{"PAGE SUIVANTE", "PISTE", "DEBUT FIN TRANCHE"}, {"K1: DEPLACE  K2: PRECIS", "K3 COUPES", "ARP: EGALES  TOUCHES: CHOIX"}},
+    {{"PAGE SUIVANTE", "PISTE", "DEBUT FIN TRANCHE"}, {"K1: DEPLACE  K2: PRECIS", "K3 COUPES  K4 FIT", "ARP: EGALES  TOUCHES: CHOIX"}},
     {{"NEXT PAGE", "TRACK", "START END SLICE"}, {"K1: MOVE  K2: FINE", "K3 SLICES", "ARP: EVEN  KEYS: SLICE"}},
-    {{"PAG. SIGUIENTE", "PISTA", "INICIO FIN CORTE"}, {"K1: MOVER  K2: FINO", "K3 CORTES", "ARP: IGUALES  TECLAS: CORTE"}}};
+    {{"PAG. SIGUIENTE", "PISTA", "INICIO FIN CORTE"}, {"K1: MOVER  K2: FINO", "K3 CORTES  K4 FIT", "ARP: IGUALES  TECLAS: CORTE"}}};
 static void draw_help(void)
 {
     static const char *const BT[12] = {"FX", "SCL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC"};
@@ -2696,6 +2707,10 @@ static void knob(uint32_t i, int32_t d)
                 sed_fix(cs);
                 sed_normalise(t);
                 touched();
+            } else if (i == 3u) {                   /* FIT */
+                undo_push_snd(t, 1);
+                prj.snd[t].p[P_FIT] = (int8_t)clampi(prj.snd[t].p[P_FIT] + d, 0, 4);
+                touched();
             }
             break;
         }
@@ -2706,8 +2721,10 @@ static void knob(uint32_t i, int32_t d)
                 cs->rev = (uint8_t)(d > 0);
                 sed_normalise(t);
                 touched();
-            } else if (sp == SP_SON2 && i == 0u) {
-                /* PLAY: not yet */
+            } else if (sp == SP_SON2 && i == 0u) {  /* PLAY */
+                undo_push_snd(t, 1);
+                prj.snd[t].pad = (uint8_t)clampi((int32_t)(prj.snd[t].pad > 2u ? 0u : prj.snd[t].pad) + d, 0, 2);
+                touched();
             } else
                 param_turn(t, sp == SP_SON1 ? i : 4u + i, d);
             break;

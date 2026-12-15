@@ -356,11 +356,11 @@ async function decodeWithBrowser(ab, rate, env) {
 /* The sound as the Python tool cuts it, sample i of the result on demand (so a 10 minute file costs no more than a
  * short one): the boxcar low-pass when going down (np.convolve(a, ones(k)/k, "same"), k = round(sr / rate)), then
  * the linear interpolation at t = i * sr / rate (np.interp). Same arithmetic, same order. */
-function stream(src, rate) {
+function stream(src, rate, alias) {            // alias: no low-pass when going down, so the sound folds back (aliasing: the point)
     const sr = src.rate, N = src.length, at = src.at;
     if (sr === rate) return { count: N, at };
     let base = at;
-    if (sr > rate) {
+    if (sr > rate && !alias) {
         const k = Math.max(1, rint(sr / rate));
         if (k > 1) {
             const w = 1 / k, s = (k - 1) >> 1;
@@ -395,7 +395,7 @@ function prepare(src, o) {
     const rate = o && o.keepRate ? Math.min(RATE_MAX, Math.max(RATE_MIN, Math.round(src.rate))) : ((o && o.rate) || RATE);
     if (!validRate(rate)) throw new KawaError("badargs", { why: "the rate must be from 2000 to 48000 Hz" });
     if (!(src.length >= 1)) throw new KawaError("short");
-    const st = stream(src, rate);
+    const st = stream(src, rate, !!(o && o.alias));
     let first = -1;
     for (let i = 0; i < st.count; i++) {
         if (Math.abs(st.at(i)) > SILENCE) { first = i; break; }

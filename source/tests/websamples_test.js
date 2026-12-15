@@ -386,6 +386,14 @@ test("names: what the FM-1 can show, 11 characters at most", () => {
     assert.equal(h[23], 0, "the 12th byte of the name is always 0");
 });
 
+test("options: aliasing (no filter) keeps a tone above the new rate's limit; the filter takes it away", () => {
+    const hi = () => K.fromChannels([tone(44100, 1, 9000, 0.6, 0)], 44100);       // 9 kHz, down to 11.025 kHz (Nyquist 5.5 kHz)
+    const peak = d => { let m = 0; for (let i = 100; i < 3000; i++) m = Math.max(m, Math.abs(d[i] - 128)); return m; };
+    const filt = K.prepare(hi(), { rate: 11025, normalise: false }), alias = K.prepare(hi(), { rate: 11025, normalise: false, alias: true });
+    assert.ok(peak(alias.data) > peak(filt.data) + 15, "unfiltered, the tone folds back and stays loud (" + peak(alias.data) + " against " + peak(filt.data) + ")");
+    assert.equal(alias.rate, 11025);
+});
+
 test("options: normalise off keeps the level; keep-original-rate keeps the file's rate (or the nearest the FM-1 takes)", () => {
     const quiet = () => K.fromChannels([tone(32000, 1, 440, 0.1)], 32000);
     const loud = K.prepare(quiet(), { rate: 32000 }), same = K.prepare(quiet(), { rate: 32000, normalise: false });

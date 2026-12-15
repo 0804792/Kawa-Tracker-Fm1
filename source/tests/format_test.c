@@ -152,6 +152,31 @@ int main(void)
         CHECK(prj.snd[5].engine == E_SAMPLE && prj.snd[5].p[P_SMODE] == 0, "5: a SLICE track stays in CHOP mode (%d)", prj.snd[5].p[P_SMODE]);
         printf("5. a format-5 project: breaks and entries renumbered: %s\n", fails ? "NO" : "ok");
     }
+    /* 6. a project of format 7: FIT was a switch only the breaks used; it starts at OFF, PLAY at SMOOTH */
+    {
+        uint8_t *fl = host_flash[2];
+        uint32_t body = prj_body(PRJ_VERSION), off, c = 0xFFFFFFFFu, h7 = 7u;
+        prj_new();
+        prj.snd[5].engine = E_SAMPLE;
+        prj.snd[5].p[P_FIT] = 1;
+        prj.snd[5].pad = 1;
+        CHECK(prj_save(2) == 0, "6: the save failed");
+        memcpy(fl + 4, &h7, 4);
+        for (off = 0; off < body; off += 256u) {
+            uint32_t n = body - off < 256u ? body - off : 256u;
+            c = crc_step(c, fl + off, n);
+        }
+        c = ~c;
+        memcpy(fl + body, &c, 4);
+        prj_new();
+        CHECK(prj_load(2) == 0, "6: refused");
+        CHECK(prj.snd[5].p[P_FIT] == 0 && prj.snd[5].pad == 0, "6: FIT %d, PLAY %u after format 7", prj.snd[5].p[P_FIT], prj.snd[5].pad);
+        prj.snd[5].p[P_FIT] = 3;
+        prj.snd[5].pad = 2;
+        CHECK(prj_save(2) == 0 && (prj_new(), prj_load(2) == 0), "6: the round trip failed");
+        CHECK(prj.snd[5].p[P_FIT] == 3 && prj.snd[5].pad == 2, "6: FIT and PLAY did not come back (%d, %u)", prj.snd[5].p[P_FIT], prj.snd[5].pad);
+        printf("6. a format-7 project: FIT off, PLAY smooth; the new values are kept: %s\n", fails ? "NO" : "ok");
+    }
     printf("sizes: cell %u B, pattern %u B, project %u B of a %u B slot\n", (unsigned)sizeof(cell_t),
            (unsigned)sizeof(pat_t), (unsigned)sizeof(project_t), SLOT_SIZE);
     if (fails) { printf("format_test: %d failures\n", fails); return 1; }

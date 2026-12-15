@@ -532,7 +532,7 @@ function addFiles(files) {
     let skipped = 0;
     for (const f of Array.from(files)) {
         if (items.length >= MAX_ITEMS) { skipped++; continue; }
-        const it = { id: nextId++, file: f, fileName: f.name, name: K.nameFromFile(f.name), rate: K.RATE, norm: true, slot: -1, src: null, ab: null,
+        const it = { id: nextId++, file: f, fileName: f.name, name: K.nameFromFile(f.name), rate: K.RATE, norm: true, alias: false, slot: -1, src: null, ab: null,
                      prep: null, error: null, state: "loading", msg: "", msgCls: "", progress: 0, drawn: undefined };
         it.slot = freeSlot();
         items.push(it);
@@ -565,8 +565,9 @@ async function load(it) {
 async function rebuild(it) {                                    // convert again: a new rate, or a device with other limits
     if (!it.src) return;
     try {
-        if (!it.src.wav && it.decodedAt !== it.rate) { it.state = "loading"; updateItem(it); it.src = await K.decodeWithBrowser(it.ab, it.rate || 44100); it.decodedAt = it.rate; }
-        it.prep = K.prepare(it.src, it.rate === 0 ? { keepRate: true, normalise: it.norm, cap: limits().cap } : { rate: it.rate, normalise: it.norm, cap: limits().cap });
+        const dr = it.alias ? 44100 : (it.rate || 44100);        // (aliasing wanted: the browser decodes at 44.1 kHz, and the cut down to the rate is ours)
+        if (!it.src.wav && it.decodedAt !== dr) { it.state = "loading"; updateItem(it); it.src = await K.decodeWithBrowser(it.ab, dr); it.decodedAt = dr; }
+        it.prep = K.prepare(it.src, it.rate === 0 ? { keepRate: true, normalise: it.norm, alias: it.alias, cap: limits().cap } : { rate: it.rate, normalise: it.norm, alias: it.alias, cap: limits().cap });
         it.error = null;
         if (it.prep.silent) it.error = new K.KawaError("silent");
         it.state = it.error ? "error" : "ready";
@@ -591,11 +592,12 @@ function buildItem(it) {
         '<label>Name<input class="name" type="text" maxlength="11" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>' +
         '<label>Rate<select class="rate"></select></label>' +
         '<label class="chk"><input type="checkbox" class="norm" checked> Normalise</label>' +
+        '<label class="chk" title="No low-pass filter before the rate is lowered: the sound folds back on itself (aliasing), as on old samplers"><input type="checkbox" class="alias"> Aliasing (no filter)</label>' +
         '<div class="btns"><button type="button" class="play small"></button><button type="button" class="rm small danger">Remove</button></div></div></div>' +
         '<div class="bar" hidden><i></i></div><div class="imsg" role="status" aria-live="polite"></div>';
     const q = s => li.querySelector(s);
     it.el = { li, fname: q(".fname"), state: q(".state"), canvas: q(".wave"), info: q(".info"), kept: q(".kept i"), keptnote: q(".keptnote"),
-              slot: q("select.slot"), name: q("input.name"), rate: q("select.rate"), norm: q("input.norm"), play: q(".play"), rm: q(".rm"), bar: q(".bar"), barfill: q(".bar i"), msg: q(".imsg") };
+              slot: q("select.slot"), name: q("input.name"), rate: q("select.rate"), norm: q("input.norm"), alias: q("input.alias"), play: q(".play"), rm: q(".rm"), bar: q(".bar"), barfill: q(".bar i"), msg: q(".imsg") };
     it.el.fname.textContent = it.fileName;
     it.el.slot.onchange = () => { setSlot(it, +it.el.slot.value); };
     it.el.name.value = it.name;
@@ -607,6 +609,7 @@ function buildItem(it) {
     it.el.name.onblur = () => { it.name = K.cleanName(it.el.name.value) || "SAMPLE"; it.el.name.value = it.name; renderSlots(); };
     it.el.rate.onchange = () => { it.rate = +it.el.rate.value; changed(it); rebuild(it); };
     it.el.norm.onchange = () => { it.norm = it.el.norm.checked; changed(it); rebuild(it); };
+    it.el.alias.onchange = () => { it.alias = it.el.alias.checked; changed(it); rebuild(it); };
     it.el.play.onclick = () => togglePlay(it);
     it.el.rm.onclick = () => removeItem(it);
     $("items").appendChild(li);
@@ -652,6 +655,8 @@ function updateItem(it) {
     });
     e.norm.checked = it.norm;
     e.norm.disabled = sending || it.state === "loading";
+    e.alias.checked = it.alias;
+    e.alias.disabled = sending || it.state === "loading";
     e.rate.value = String(it.rate);
     const busy = sending;
     e.slot.disabled = e.name.disabled = e.rate.disabled = e.rm.disabled = busy || it.state === "loading";
@@ -663,6 +668,7 @@ function updateItem(it) {
     e.slot.setAttribute("aria-label", "Slot for " + it.fileName);
     e.rate.setAttribute("aria-label", "Sample rate of " + it.fileName);
     e.norm.setAttribute("aria-label", "Normalise " + it.fileName);
+    e.alias.setAttribute("aria-label", "Aliasing, no filter, " + it.fileName);
     // what the conversion made
     const p = it.prep;
     e.info.textContent = "";

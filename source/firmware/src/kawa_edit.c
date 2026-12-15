@@ -1007,7 +1007,7 @@ static int slot_valid(uint32_t k, char *name)   /* the slot holds a project: its
     uint32_t h[2], c = 0xFFFFFFFFu, off, body, crc_at;
     uint8_t buf[256];
     uint32_t crc;
-    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 6u && h[1] != 5u && h[1] != 4u))
+    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 7u && h[1] != 6u && h[1] != 5u && h[1] != 4u))
         return 0;
     body = crc_at = prj_body(h[1]);
     for (off = 0; off < body; off += 256u) {    /* the CRC by pieces: no second copy of the project in RAM */
@@ -1047,6 +1047,17 @@ static void prj_from_v4(void)
     }
     prj_v5_defaults();
     prj.version = PRJ_VERSION;
+}
+
+/* format 7 to 8: FIT is a list of its own now (before, a switch that only the breaks used); PLAY is in the sound's spare byte */
+static void prj_fit_reset(void)
+{
+    uint32_t t;
+    for (t = 0; t < NTRK; t++)
+        if (prj.snd[t].engine == E_SAMPLE) {
+            prj.snd[t].p[P_FIT] = 0;
+            prj.snd[t].pad = 0;
+        }
 }
 
 /* format 6 to 7: one SAMPLE engine; the old notes-only SAMPLER is that engine in MODE NOTES */
@@ -1121,6 +1132,10 @@ static void prj_sanitize(void)                  /* a loaded project: nothing out
     for (t = 0; t < NTRK; t++) {
         sound_t *s = &prj.snd[t];
         if (s->engine >= E_N) s->engine = E_PULSE;
+        if (s->engine == E_SAMPLE) {            /* (FIT 0..4, PLAY 0..2: not in the descriptors) */
+            s->p[P_FIT] = (int8_t)clampi(s->p[P_FIT], 0, 4);
+            if (s->pad > 2u) s->pad = 0;
+        }
         if (s->sat > 15u) s->sat = 0;           /* (0.5: the SAT send, in what 0.4 kept as padding) */
         for (i = 0; i < NPARAM; i++) {
             const pdesc_t *d = &PDESC[s->engine][i];
@@ -1176,6 +1191,8 @@ static int prj_load(uint32_t k)
         prj_from_v4();                          /* a project of KAWA 0.2: it plays as it did */
     if (ver <= 6)
         prj_merge_samplers();
+    if (ver <= 7)
+        prj_fit_reset();
     if (ver <= 5)
         prj_srcs_from_v5();                     /* the six breaks are gone: the entries start at source 0 */
     prj_sanitize();

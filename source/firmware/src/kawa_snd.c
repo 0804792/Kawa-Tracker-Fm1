@@ -225,11 +225,12 @@ static void fm_build(uint32_t t)                /* main loop: the FM track's pat
 
 /* ---- SAMPLE: a break or a user sample, two voices so that a new note fades the last one out */
 typedef struct {
-    uint8_t on, rev, crush;
+    uint8_t on, rev, crush, play;               /* play: 0 SMOOTH, 1 HOLD, 2 AMIGA */
     const uint8_t *d;
     uint32_t pos, step, step0, lo, hi;          /* Q16, in the sample's frames; step0: without the table's pitch */
-    int32_t g, gtgt, gstep, fade_at, rel, drive, gain;   /* gain: the edit's NORMALISE, Q8 */
+    int32_t g, gtgt, gstep, fade_at, rel, drive, gain, lp;   /* gain: the edit's NORMALISE, Q8 */
 } smpv_t;
+static const uint8_t FIT_BEATS[5] = {0, 1, 4, 8, 16};   /* FIT: off, 1 beat, 1 bar, 2 bars, 4 bars */
 static smpv_t smp[NTRK][2];
 static uint8_t smp_next[NTRK];
 
@@ -266,7 +267,7 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     const sedit_t *se = &prj.sed[t];
     smpv_t *v = &smp[t][smp_next[t]], *o = &smp[t][smp_next[t] ^ 1u];
     const uint8_t *d;
-    uint32_t len, rate, s0, s1, a, b, ratio, q = DUR_Q[clampi(p[P_LEN], 0, 11)], rev;
+    uint32_t len, rate, s0, s1, a, b, ratio, fit = 0, q = DUR_Q[clampi(p[P_LEN], 0, 11)], rev;
     int32_t sv, semis = p[P_STUNE] + ((lv_mask >> t & 1u) ? lv_transpose : 0) + (trick(k, FX_PITCH, &sv) ? sv : 0) + smp_extra;
     smp_extra = 0;
     if (!smp_source((uint32_t)clampi(p[P_SRC], 0, SRC_N - 1), &d, &len, &rate))
@@ -293,6 +294,8 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
         e = se->manual ? (sl + 1u < sn ? sed_at(se->sl[sl + 1u], len) : b) : a + ((sl + 1u) * (b - a)) / sn;   /* the slice's own end */
         if (e > b || e < s0) e = b;
         s1 = q ? s0 + (q * w) / (4u * sn) : (rev ? e : b);   /* LENGTH: quarters of a slice; ALL runs on to the end, but a slice played backwards is only itself */
+        if (p[P_FIT] > 0 && p[P_FIT] < 5)       /* FIT: the edit (START to END) lasts 1 beat, 1, 2 or 4 bars: the speed follows the tempo */
+            fit = g_rowlen * 4u * FIT_BEATS[p[P_FIT]];
     } else {                                    /* notes: from the start, C4 = as recorded */
         s0 = a;
         s1 = b;
@@ -313,7 +316,12 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     v->pos = v->rev ? v->hi : v->lo;
     v->gain = se->norm ? clampi(se->gain, 64, 4096) : 256;
     ratio = semi_ratio(semis);
-    v->step = (((rate << 16) / 44100u) * (ratio >> 4)) >> 12;   /* the sample's rate, times the pitch */
+    if (fit) {                                  /* (32-bit: the edit is under 1M frames) */
+        uint32_t fs = b - a < 65536u ? ((b - a) << 16) / fit : (((b - a) << 12) / fit) << 4;
+        v->step = (fs * (ratio >> 4)) >> 12;
+        if (!v->step) v->step = 1u;
+    } else
+        v->step = (((rate << 16) / 44100u) * (ratio >> 4)) >> 12;   /* the sample's rate, times the pitch */
     v->step0 = v->step;
     smp_retune(v, tk[t].tb_tr);
     v->g = 0;
@@ -323,6 +331,8 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     v->fade_at = 0;
     v->drive = 1 + p[P_SDRIVE];
     v->crush = (uint8_t)(trick(k, FX_CRUSH, &sv) ? sv : p[P_SCRUSH]);
+    v->play = (uint8_t)(prj.snd[t].pad > 2u ? 0u : prj.snd[t].pad);
+    v->lp = 0;
     v->on = 1;
 }
 
@@ -342,7 +352,14 @@ static void smp_chunk(smpv_t *v, int32_t *out)
     for (i = 0; i < CHUNK; i++) {
         uint32_t k = v->pos >> 16, f = (v->pos >> 2) & 0x3FFFu;
         int32_t x0 = BRK_ULAW[d[k]], x1 = BRK_ULAW[d[k + 1u]], s;
-        s = x0 + (((x1 - x0) * (int32_t)f) >> 14);
+        if (v->play) {                          /* HOLD: no interpolation (the aliasing is the point); AMIGA: and the fixed low-pass, ~4.9 kHz */
+            s = x0;
+            if (v->play == 2u) {
+                v->lp += ((s - v->lp) * 16466) >> 15;
+                s = v->lp;
+            }
+        } else
+            s = x0 + (((x1 - x0) * (int32_t)f) >> 14);
         if (v->gain != 256)                     /* NORMALISE (the edit) */
             s = clampi((s * v->gain) >> 8, -32767, 32767);
         s = sat(s * v->drive) & m;

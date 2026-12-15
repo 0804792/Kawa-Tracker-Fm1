@@ -228,6 +228,63 @@ int main(void)
         printf("7. the edit: slice 1 at %u, slice 16 at %u, slice 4 by hand at %u, reversed\n", a, a + ((15u * (b - a)) >> 4),
                (uint32_t)(((uint64_t)30000u * len) >> 16));
     }
+    {                                           /* FIT: the edit lasts the bar (or the beat, 2 or 4 bars) whatever the sound's length */
+        static const uint32_t BEATS[5] = {0, 1, 4, 8, 16};
+        const smpv_t *v;
+        const uint8_t *pd;
+        uint32_t len, pr, a, b, f;
+        smp_source(NUSR, &pd, &len, &pr);
+        prj.snd[5].p[P_SRC] = (int8_t)NUSR;
+        prj.snd[5].p[P_SMODE] = 0;
+        prj.snd[5].p[P_LEN] = 11;
+        prj.snd[5].p[P_STUNE] = 0;
+        prj.sed[5].manual = 0;
+        prj.sed[5].rev = 0;
+        prj.sed[5].start = 16384;
+        prj.sed[5].end = 49152;
+        sed_fix(&prj.sed[5]);
+        a = (uint32_t)(((uint64_t)16384u * len) >> 16);
+        b = (uint32_t)(((uint64_t)49152u * len) >> 16);
+        for (f = 1; f <= 4u; f++) {
+            uint64_t played;
+            prj.snd[5].p[P_FIT] = (int8_t)f;
+            ev_push(EV_ON, 5, 1, 12, 0, 0);
+            block();
+            v = &smp[5][smp_next[5] ^ 1u];
+            played = ((uint64_t)v->step * (uint64_t)g_rowlen * 4u * BEATS[f]) >> 16;   /* frames of the edit that the fit time plays */
+            CHECK(played > (uint64_t)(b - a) * 995u / 1000u && played < (uint64_t)(b - a) * 1005u / 1000u,
+                  "7. FIT %u: %u frames in the time, the edit is %u", f, (unsigned)played, b - a);
+        }
+        prj.snd[5].p[P_FIT] = 0;
+        ev_push(EV_ON, 5, 1, 12, 0, 0);
+        block();
+        v = &smp[5][smp_next[5] ^ 1u];
+        CHECK(v->step == (((pr << 16) / 44100u) * (semi_ratio(0) >> 4)) >> 12, "7. FIT off: the sound's own speed");
+        printf("7. FIT: 1 beat, 1, 2 and 4 bars each last as long as they should (within 0.5%%)\n");
+    }
+    {                                           /* PLAY: SMOOTH interpolates, HOLD does not, AMIGA is HOLD through a low-pass */
+        static uint8_t sq[4096];
+        smpv_t vs;
+        int32_t o[3][CHUNK];
+        uint32_t m, i, same[3] = {0, 0, 0};
+        int32_t e2[3] = {0, 0, 0};
+        for (i = 0; i < 4096u; i++) sq[i] = (uint8_t)((i & 1u) ? 0xFFu : 0x7Fu);   /* a hard square at its top rate */
+        for (m = 0; m < 3u; m++) {
+            memset(&vs, 0, sizeof vs);
+            vs.on = 1; vs.d = sq; vs.lo = 0; vs.hi = 4000u << 16; vs.pos = 2u << 16;
+            vs.step = 0x8000u; vs.step0 = vs.step;                      /* half a frame a sample */
+            vs.g = 32767; vs.gtgt = 32767; vs.gstep = 0; vs.rel = 2; vs.drive = 1; vs.gain = 256; vs.play = (uint8_t)m;
+            memset(o[m], 0, sizeof o[m]);
+            smp_chunk(&vs, o[m]);
+            for (i = 1; i < 16u; i++) {
+                if (o[m][i] == o[m][i - 1u]) same[m]++;
+                e2[m] += o[m][i] > o[m][i - 1u] ? o[m][i] - o[m][i - 1u] : o[m][i - 1u] - o[m][i];
+            }
+        }
+        CHECK(same[1] >= 6u && same[0] <= 2u, "7. PLAY: HOLD repeats its values (%u same), SMOOTH does not (%u)", same[1], same[0]);
+        CHECK(e2[2] < e2[1], "7. PLAY: AMIGA is smoother than HOLD (%d against %d)", e2[2], e2[1]);
+        printf("7. PLAY: SMOOTH %u repeats, HOLD %u, AMIGA movement %d against HOLD's %d\n", same[0], same[1], e2[2], e2[1]);
+    }
     {                                           /* a quiet sound of the user's: NORMALISE lifts it */
         static uint8_t q[8000];
         uint32_t j;
