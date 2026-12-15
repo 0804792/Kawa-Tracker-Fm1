@@ -261,7 +261,7 @@ static int quiet(void)                          /* nothing sounds (the flash can
     uint32_t t;
     for (t = 0; t < NTRK; t++)                  /* (a KIT or slice track sounds through its drum or sample voices: its */
         if ((note_mode(t) == NM_NOTE && (tk[t].stage || tk[t].amp)) ||   /* envelope may hold, nothing is heard) */
-            drum[t][0].on || drum[t][1].on || smp[t][0].on || smp[t][1].on)
+            drum_any(t) || smp[t][0].on || smp[t][1].on)
             return 0;
     return !fmn[0].live && !fmn[1].live;
 }
@@ -1244,8 +1244,9 @@ static void draw_sound(void)
         else if (e == E_KIT) {
             for (i = 0; i < 16u; i++) {
                 int32_t x = 8 + (int32_t)(i % 8u) * 28, y = 60 + (int32_t)(i / 8u) * 40;
-                int lit = (drum[t][0].on && drum[t][0].drum == i && drum[t][0].t < 4000u) ||
-                          (drum[t][1].on && drum[t][1].drum == i && drum[t][1].t < 4000u);
+                int lit = 0;
+                for (uint32_t j = 0; j < NDV; j++)
+                    lit |= drum[t][j].on && drum[t][j].drum == i && drum[t][j].t < 4000u;
                 g_rrect(x, y, 26, 36, lit ? col : g_mix(C_BG2, col, 50));
                 g_text_c(x + 13, y + 12, drum_code(t, i, 0), lit ? C_INK : C_TXT, T_CROP | T_BOLD);
             }

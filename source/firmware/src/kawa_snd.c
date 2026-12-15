@@ -479,8 +479,8 @@ static void voice_off(uint32_t t)
 static void voice_cut(uint32_t t)                /* CUT: the note stops now, whatever plays it */
 {
     voice_off(t);
-    drum_choke(&drum[t][0]);
-    drum_choke(&drum[t][1]);
+    for (uint32_t j = 0; j < NDV; j++)
+        drum_choke(&drum[t][j]);
     smp[t][0].gtgt = smp[t][1].gtgt = 0;
     smp[t][0].gstep = smp[t][1].gstep = -(32767 / 120);
 }
@@ -510,7 +510,8 @@ static void voice_kill(uint32_t t)               /* the engine changed (t NTRK: 
         tk[t].env = 0;
         tk[t].tb_tr = 0;
         tb_stop(t);
-        drum[t][0].on = drum[t][1].on = 0;
+        for (uint32_t j = 0; j < NDV; j++)
+            drum[t][j].on = 0;
         smp[t][0].on = smp[t][1].on = 0;
         if (t == fm_trk)
             fmn[0].live = fmn[1].live = 0;
@@ -550,7 +551,7 @@ static void tb_apply(uint32_t t, int hit)
     case TB_CRUSH:
         v->crush = (uint8_t)clampi(fv, 0, 7);
         if (IS_SMP(e)) smp[t][smp_next[t] ^ 1u].crush = v->crush;
-        if (e == E_KIT) drum[t][drum_next[t] ^ 1u].crush = v->crush;
+        if (e == E_KIT) drum[t][drum_last[t]].crush = v->crush;
         break;
     case TB_VSL: v->tb_vsl = (int8_t)clampi(fv, -15, 15); break;
     case TB_PAN: v->npan = (int8_t)clampi(fv, -7, 7); break;
@@ -776,8 +777,8 @@ static void track_chunk(uint32_t t, int32_t *out)
         }
     } else if (e == E_KIT) {
         if (cpu_shed >= 3u) drum[t][drum_next[t]].on = 0;   /* (the governor: the older voice goes) */
-        drum_chunk(&drum[t][0], raw);
-        drum_chunk(&drum[t][1], raw);
+        for (i = 0; i < NDV; i++)
+            drum_chunk(&drum[t][i], raw);
         if (ton < 32767)
             for (i = 0; i < CHUNK; i++) { v->lp += (int32_t)(((int64_t)(raw[i] - v->lp) * ton) >> 15); raw[i] = v->lp; }
         active = 1;

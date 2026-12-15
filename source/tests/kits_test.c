@@ -44,6 +44,8 @@ static kt_feat_t F[NKIT][NDRUM];
 static int32_t kt_buf[KT_MAX];
 static int kt_fail;
 
+#define kt_check(c, ...) do { if (!(c)) { printf("FAIL  " __VA_ARGS__); printf("\n"); kt_fail = 1; } } while (0)
+
 static void kt_bad(const char *what, uint32_t k, uint32_t d)
 {
     printf("FAIL  kit %u %-10s key %2u %-3s: %s\n", k, KIT_EN[k], d + 1u, KIT_CODE3[k][d], what);
@@ -60,6 +62,7 @@ static uint32_t kt_render(uint32_t k, uint32_t d, const kt_knob_t *kn, uint32_t 
     uint32_t i, j, stop = 0;
     memset(drum, 0, sizeof drum);
     memset(drum_next, 0, sizeof drum_next);
+    memset(drum_last, 0, sizeof drum_last);
     memset(&prj.snd[0], 0, sizeof prj.snd[0]);
     prj.snd[0].engine = E_KIT;
     p[P_KIT] = (int8_t)k;
@@ -74,13 +77,13 @@ static uint32_t kt_render(uint32_t k, uint32_t d, const kt_knob_t *kn, uint32_t 
         int32_t raw[CHUNK];
         for (j = 0; j < CHUNK; j++)
             raw[j] = 0;
-        drum_chunk(&drum[0][0], raw);
-        drum_chunk(&drum[0][1], raw);
+        for (j = 0; j < NDV; j++)
+            drum_chunk(&drum[0][j], raw);
         if (ton < 32767)
             for (j = 0; j < CHUNK; j++) { lp += ((raw[j] - lp) * ton) >> 15; raw[j] = lp; }
         for (j = 0; j < CHUNK && i + j < n; j++)
             y[i + j] = raw[j];
-        if (!drum[0][0].on && !drum[0][1].on) {
+        if (!drum_any(0)) {
             stop = i + CHUNK;
             break;
         }
@@ -250,6 +253,7 @@ static uint32_t kt_beat(uint32_t k, int32_t *y)
     int32_t lp[4] = {0, 0, 0, 0}, ton = TON_A[clampi(kn->ton, 0, 15)];
     memset(drum, 0, sizeof drum);
     memset(drum_next, 0, sizeof drum_next);
+    memset(drum_last, 0, sizeof drum_last);
     for (tt = 0; tt < 4u; tt++) {              /* four tracks, one per lane */
         int8_t *p = prj.snd[tt].p;
         memset(&prj.snd[tt], 0, sizeof prj.snd[tt]);
@@ -271,8 +275,8 @@ static uint32_t kt_beat(uint32_t k, int32_t *y)
             int32_t raw[CHUNK];
             for (j = 0; j < CHUNK; j++)
                 raw[j] = 0;
-            drum_chunk(&drum[tt][0], raw);
-            drum_chunk(&drum[tt][1], raw);
+            for (uint32_t jj = 0; jj < NDV; jj++)
+                drum_chunk(&drum[tt][jj], raw);
             for (j = 0; j < CHUNK; j++) {
                 if (ton < 32767) { lp[tt] += ((raw[j] - lp[tt]) * ton) >> 15; raw[j] = lp[tt]; }
                 y[i + j] += (raw[j] * (tt == 0u ? 18 : tt == 1u ? 16 : tt == 2u ? 11 : 13)) >> 5;   /* a mix */
@@ -432,6 +436,28 @@ int main(int argc, char **argv)
                 if (cost[k][d] > best) { best = cost[k][d]; bk = k; bd = d; }
         printf("  %-10s key %2u %-3s %6.1f ns\n", KIT_EN[bk], bd + 1u, KIT_CODE3[bk][bd], best);
         cost[bk][bd] = -1;
+    }
+    {   /* the voices: an open hat rings through three other hits, and a closed hat chokes it */
+        uint32_t kk = 0, hats[2], nh = 0, oth[3], no = 0, dd, still;
+        for (dd = 0; dd < NDRUM && (nh < 2u || no < 3u); dd++)
+            if (KITS[kk][dd].flags & DR_HAT) { if (nh < 2u) hats[nh++] = dd; }
+            else if (no < 3u) oth[no++] = dd;
+        memset(drum, 0, sizeof drum);
+        memset(drum_next, 0, sizeof drum_next);
+        memset(drum_last, 0, sizeof drum_last);
+        memset(&prj.snd[0], 0, sizeof prj.snd[0]);
+        prj.snd[0].engine = E_KIT;
+        prj.snd[0].p[P_KIT] = (int8_t)kk;
+        drum_on(0, hats[1], 0, -1);             /* the open hat */
+        for (dd = 0; dd < 3u; dd++) {
+            drum_on(0, oth[dd], 0, -1);
+            kt_check(drum[0][0].on && drum[0][0].drum == hats[1], "voices: the open hat still rings after %u other hits", dd + 1u);
+        }
+        drum_on(0, hats[0], 0, -1);             /* the closed hat: the open one chokes (a fast fade), it is not dropped at once */
+        still = 0;
+        for (dd = 0; dd < NDV; dd++)
+            if (drum[0][dd].on && drum[0][dd].drum == hats[1] && drum[0][dd].choke) still++;
+        kt_check(still == 1u, "voices: the closed hat chokes the open one (%u)", still);
     }
     printf("\nWAV: build/kits/kit_<n>.wav (the 16 drums, 0.7 s each), build/kits/beat_<n>.wav (two bars at 100 BPM)\n");
     printf("%s\n", kt_fail ? "kits_test: FAILED" : "kits_test: passed");

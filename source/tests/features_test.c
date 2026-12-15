@@ -154,17 +154,17 @@ int main(void)
         uint32_t hits = 0, j, last = 0;
         for (j = 0; j < 60u; j++) {             /* ~350 ms: a hit every half row (3 ticks) */
             block();
-            if (drum[4][drum_next[4] ^ 1u].t < last) hits++;
-            last = drum[4][drum_next[4] ^ 1u].t;
+            if (drum[4][drum_last[4]].t < last) hits++;
+            last = drum[4][drum_last[4]].t;
         }
-        CHECK(hits >= 5u && drum[4][drum_next[4] ^ 1u].tune == prj.snd[4].p[P_TUNE] + 5 * ((tk[4].tb_i & 1u)),
+        CHECK(hits >= 5u && drum[4][drum_last[4]].tune == prj.snd[4].p[P_TUNE] + 5 * ((tk[4].tb_i & 1u)),
               "5. table HIT on a KIT: %u hits in 350 ms (want ~6)", hits);
         printf("5. a table of HITs on a KIT track: %u hits in 350 ms\n", hits);
         sq_req = 2;
         block();
         CHECK(!tk[4].tb_run, "5. the stop did not end the table");
         for (j = 0; j < 100u; j++) block();
-        CHECK(!drum[4][0].on && !drum[4][1].on, "5. a drum still plays after the stop");
+        CHECK(!drum_any(4), "5. a drum still plays after the stop");
     }
     /* 6. the groove: 9 then 3 ticks; the rows last that long, the MIDI clock sends as many ticks */
     fresh();

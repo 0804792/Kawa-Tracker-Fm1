@@ -29,8 +29,17 @@ typedef struct {
     uint32_t mph[6];
     int32_t tune, pe, ae, be, ne, ce, re, lp, bp, nz, hold, drive, dcb, dcb2;   /* the DC blockers */
 } drum_t;
-static drum_t drum[NTRK][2];
-static uint8_t drum_next[NTRK];
+#define NDV 4u                                  /* voices a KIT track: a hat can ring while a kick and a snare land */
+static drum_t drum[NTRK][NDV];
+static uint8_t drum_next[NTRK];                 /* the voice the next hit takes (a free one, else the oldest) */
+static uint8_t drum_last[NTRK];                 /* the voice of the last hit */
+static int drum_any(uint32_t t)
+{
+    uint32_t j;
+    for (j = 0; j < NDV; j++)
+        if (drum[t][j].on) return 1;
+    return 0;
+}
 
 static const uint16_t METAL_R[4][6] = {         /* the metal: six squares over its base, Q12 */
     {4096, 6073, 7374, 10428, 10774, 15961},    /* the 808's (205 304 370 523 540 800 Hz) */
@@ -80,16 +89,28 @@ static int32_t dsat(int32_t x)                  /* the drive's knee: straight to
 
 static void drum_on(uint32_t t, uint32_t d, int32_t tune, int32_t crush)   /* tune: semitones more (PITCH, the table); */
 {                                                                       /* crush: the cell's (CRUSH), or -1: the knob */
-    drum_t *v = &drum[t][drum_next[t]], *o;
+    drum_t *v, *o;
     const int8_t *p = prj.snd[t].p;
     uint32_t kit = (uint32_t)clampi(p[P_KIT], 0, NKIT - 1), j;
     const drumdef_t *k = &KITS[kit][d & 15u];
     int32_t g = clampi(k->drive + p[P_DRIVE], 0, 30);
-    drum_next[t] ^= 1u;
-    o = &drum[t][drum_next[t]];                 /* the other voice: the last hit */
-    if (o->on && (o->drum == (d & 15u) ||
-                  (o->kit == kit && (k->flags & DR_HAT) && (KITS[kit][o->drum].flags & DR_HAT))))
-        o->choke = 40000, o->hits = 0;          /* the same drum again, or a hat over a hat: the old one chokes */
+    for (j = 0; j < NDV; j++) {                 /* the voices playing: the same drum again, or a hat over a hat, chokes */
+        o = &drum[t][j];
+        if (o->on && (o->drum == (d & 15u) ||
+                      (o->kit == kit && (k->flags & DR_HAT) && (KITS[kit][o->drum].flags & DR_HAT))))
+            o->choke = 40000, o->hits = 0;
+    }
+    {                                           /* a free voice (from the next one on), else the oldest that is not fading out */
+        uint32_t pick = NDV, best = 0;
+        for (j = 0; j < NDV; j++) {
+            uint32_t x = (drum_next[t] + j) % NDV;
+            if (!drum[t][x].on) { pick = x; break; }
+            if (!drum[t][x].choke && (pick == NDV || drum[t][x].t > best)) { pick = x; best = drum[t][x].t; }
+        }
+        v = &drum[t][pick == NDV ? drum_next[t] : pick];
+    }
+    drum_last[t] = (uint8_t)(v - drum[t]);
+    drum_next[t] = (uint8_t)((drum_last[t] + 1u) % NDV);
     v->drum = (uint8_t)(d & 15u);
     v->kit = (uint8_t)kit;
     v->tune = p[P_TUNE] + tune;
