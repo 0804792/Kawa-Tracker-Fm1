@@ -221,7 +221,7 @@ static void sed_reset(sedit_t *e)               /* a sample as it is: all of it,
     e->end = 65535u;
     for (i = 0; i < 16u; i++)
         e->sl[i] = (uint16_t)(i * 4096u);
-    e->gain = 256;
+    e->gain = 0;                                /* (the loop starts at the start) */
 }
 static void groove_preset(uint32_t k)
 {
@@ -1017,7 +1017,7 @@ static int slot_valid(uint32_t k, char *name)   /* the slot holds a project: its
     uint32_t h[2], c = 0xFFFFFFFFu, off, body, crc_at;
     uint8_t buf[256];
     uint32_t crc;
-    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 7u && h[1] != 6u && h[1] != 5u && h[1] != 4u))
+    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 8u && h[1] != 7u && h[1] != 6u && h[1] != 5u && h[1] != 4u))
         return 0;
     body = crc_at = prj_body(h[1]);
     for (off = 0; off < body; off += 256u) {    /* the CRC by pieces: no second copy of the project in RAM */
@@ -1059,6 +1059,16 @@ static void prj_from_v4(void)
     prj.version = PRJ_VERSION;
 }
 
+/* format 8 to 9: the sample edit's NORMALISE is gone (its gain field says where a loop starts now) */
+static void prj_loop_reset(void)
+{
+    uint32_t t;
+    for (t = 0; t < NTRK; t++) {
+        prj.sed[t].norm = 0;
+        prj.sed[t].gain = 0;
+    }
+}
+
 /* format 7 to 8: FIT is a list of its own now (before, a switch that only the breaks used); PLAY is in the sound's spare byte */
 static void prj_fit_reset(void)
 {
@@ -1094,27 +1104,6 @@ static void prj_srcs_from_v5(void)
     prj.version = PRJ_VERSION;
 }
 
-/* the edit's NORMALISE: the gain that brings the edited part's peak to full scale (x 1 .. x 16) */
-static void sed_normalise(uint32_t t)
-{
-    sedit_t *e = &prj.sed[t];
-    const uint8_t *d;
-    uint32_t len, rate, a, b, peak = 0;
-    e->gain = 256;
-    if (!IS_SMP(prj.snd[t].engine) || !e->norm ||
-        !smp_source((uint32_t)clampi(prj.snd[t].p[P_SRC], 0, SRC_N - 1), &d, &len, &rate))
-        return;
-    a = sed_at(e->start, len);
-    b = sed_at(e->end, len);
-    for (; a < b && a < len; a++) {
-        int32_t x = BRK_ULAW[d[a]];
-        uint32_t ax = (uint32_t)(x < 0 ? -x : x);
-        if (ax > peak) peak = ax;
-    }
-    if (peak > 0u)
-        e->gain = (uint16_t)clampi((int32_t)(31000u * 256u / peak), 256, 4096);
-}
-
 static void sed_fix(sedit_t *e)                 /* the edit in order: start < end, the slices between them, rising */
 {
     uint32_t i;
@@ -1126,8 +1115,9 @@ static void sed_fix(sedit_t *e)                 /* the edit in order: start < en
     e->rev = e->rev ? 1u : 0u;
     if (e->pad > 16u) e->pad = 0u;           /* (the slice count) */
     e->manual = e->manual ? 1u : 0u;
-    e->norm = e->norm ? 1u : 0u;
-    e->gain = (uint16_t)clampi(e->gain, 64, 4096);
+    e->norm = 0;                                /* (NORMALISE is gone) */
+    if (e->gain < e->start) e->gain = e->start;     /* gain: where the loop starts: after the start, before the end */
+    if ((uint32_t)e->gain + 256u > e->end) e->gain = (uint16_t)(e->end - 256u);
 }
 
 static void prj_sanitize(void)                  /* a loaded project: nothing out of range reaches the voices */
@@ -1144,7 +1134,9 @@ static void prj_sanitize(void)                  /* a loaded project: nothing out
         if (s->engine >= E_N) s->engine = E_PULSE;
         if (s->engine == E_SAMPLE) {            /* (FIT 0..4, PLAY 0..2: not in the descriptors) */
             s->p[P_FIT] = (int8_t)clampi(s->p[P_FIT], 0, 4);
-            if (s->pad > 2u) s->pad = 0;
+            if ((s->pad & 3u) > 2u) s->pad &= (uint8_t)~3u;
+            if (((s->pad >> 2) & 3u) > 2u) s->pad &= 3u;
+            s->pad &= 15u;
         }
         if (s->sat > 15u) s->sat = 0;           /* (0.5: the SAT send, in what 0.4 kept as padding) */
         for (i = 0; i < NPARAM; i++) {
@@ -1191,7 +1183,6 @@ static void prj_sanitize(void)                  /* a loaded project: nothing out
 
 static int prj_load(uint32_t k)
 {
-    uint32_t t;
     int ver = slot_valid(k, 0);
     if (!ver)
         return -1;
@@ -1203,11 +1194,11 @@ static int prj_load(uint32_t k)
         prj_merge_samplers();
     if (ver <= 7)
         prj_fit_reset();
+    if (ver <= 8)
+        prj_loop_reset();
     if (ver <= 5)
         prj_srcs_from_v5();                     /* the six breaks are gone: the entries start at source 0 */
     prj_sanitize();
-    for (t = 0; t < NTRK; t++)
-        sed_normalise(t);                       /* (a user's sample may have changed since) */
     if (prj.home >= NSLOT)
         prj.home = 0;
     if (k)

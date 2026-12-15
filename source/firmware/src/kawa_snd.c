@@ -225,10 +225,10 @@ static void fm_build(uint32_t t)                /* main loop: the FM track's pat
 
 /* ---- SAMPLE: a break or a user sample, two voices so that a new note fades the last one out */
 typedef struct {
-    uint8_t on, rev, crush, play;               /* play: 0 SMOOTH, 1 HOLD, 2 AMIGA */
+    uint8_t on, rev, crush, play, loop;         /* play: 0 off, 1 on (no interpolation), 2 AMIGA; loop: 0 none, 1 forward, 2 alternating */
     const uint8_t *d;
-    uint32_t pos, step, step0, lo, hi;          /* Q14, in the sample's frames (up to 262,143 of them); step0: without the table's pitch */
-    int32_t g, gtgt, gstep, fade_at, rel, drive, gain, lp;   /* gain: the edit's NORMALISE, Q8 */
+    uint32_t pos, step, step0, lo, hi, ls;      /* Q14, in the sample's frames (up to 262,143 of them); step0: without the table's pitch; ls: where a loop starts (hi is where it ends) */
+    int32_t g, gtgt, gstep, fade_at, rel, drive, lp;
 } smpv_t;
 static const uint8_t FIT_BEATS[5] = {0, 1, 4, 8, 16};   /* FIT: off, 1 beat, 1 bar, 2 bars, 4 bars */
 #define SMP_Q 14u                               /* the bits after the point of a position and a step */
@@ -259,6 +259,20 @@ static uint32_t sed_at(uint32_t x, uint32_t len) { return (uint32_t)(((uint64_t)
 static void smp_retune(smpv_t *v, int32_t tr)   /* the table's semitones over the note (no division) */
 {
     v->step = tr ? (uint32_t)(((uint64_t)v->step0 * semi_ratio(tr)) >> 16) : v->step0;
+}
+
+/* the rising zero crossing nearest to a frame (within 400 frames either way): a loop that joins there does not click */
+static uint32_t smp_zero(const uint8_t *d, uint32_t len, uint32_t at)
+{
+    uint32_t j;
+    for (j = 0; j < 400u; j++) {
+        uint32_t a = at + j;
+        if (a + 2u < len && BRK_ULAW[d[a]] <= 0 && BRK_ULAW[d[a + 1u]] > 0)
+            return a + 1u;
+        if (j && at >= j && at - j + 2u < len && BRK_ULAW[d[at - j]] <= 0 && BRK_ULAW[d[at - j + 1u]] > 0)
+            return at - j + 1u;
+    }
+    return at;
 }
 
 static int32_t smp_extra;                       /* semitones added to the next smp_on (a black key on a slice track) */
@@ -310,12 +324,24 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
         s0 = s1;
     if (trick(k, FX_OFS, &sv) && s1 > s0)       /* OFS: further in */
         s0 += (uint32_t)clampi(sv, 0, 15) * ((s1 - s0) >> 4);
+    v->loop = 0;
+    if (note_mode(t) != NM_SLICE && SND_LOOP(t) && s1 > s0 + 128u) {   /* a loop (the notes): its start to the end, both moved to a rising zero crossing */
+        uint32_t ls = sed_at(se->gain, len), le = smp_zero(d, len, s1);
+        if (ls < s0) ls = s0;
+        ls = smp_zero(d, len, ls);
+        if (le > s1) le = s1;
+        if (ls < s0) ls = s0;
+        if (le > ls + 64u) {
+            v->loop = (uint8_t)SND_LOOP(t);
+            v->ls = ls << SMP_Q;
+            s1 = le;
+        }
+    }
     v->d = d;
     v->lo = s0 << SMP_Q;
     v->hi = s1 << SMP_Q;
     v->rev = (uint8_t)rev;
     v->pos = v->rev ? v->hi : v->lo;
-    v->gain = se->norm ? clampi(se->gain, 64, 4096) : 256;
     ratio = semi_ratio(semis);
     if (fit) {                                  /* (32-bit: the edit is under 1M frames) */
         uint32_t fs = b - a < 131072u ? ((b - a) << SMP_Q) / fit : (((b - a) << 12) / fit) << 2;   /* (32-bit: no division bigger than that in the interrupt) */
@@ -332,7 +358,7 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     v->fade_at = 0;
     v->drive = 1 + p[P_SDRIVE];
     v->crush = (uint8_t)(trick(k, FX_CRUSH, &sv) ? sv : p[P_SCRUSH]);
-    v->play = (uint8_t)(prj.snd[t].pad > 2u ? 0u : prj.snd[t].pad);
+    v->play = (uint8_t)(SND_PLAY(t) > 2u ? 0u : SND_PLAY(t));
     v->lp = 0;
     v->on = 1;
 }
@@ -345,7 +371,7 @@ static void smp_chunk(smpv_t *v, int32_t *out)
     if (!v->on)
         return;
     remain = v->rev ? (v->pos - v->lo) : (v->hi - v->pos);
-    if (!v->fade_at && remain < (uint32_t)(v->rel * 260 + 32) * v->step) {   /* the end fades */
+    if (!v->loop && !v->fade_at && remain < (uint32_t)(v->rel * 260 + 32) * v->step) {   /* the end fades (a loop has none: the envelope ends it) */
         v->fade_at = 1;
         v->gtgt = 0;
         v->gstep = -(32767 / (v->rel * 260 + 32) + 1);
@@ -361,14 +387,30 @@ static void smp_chunk(smpv_t *v, int32_t *out)
             }
         } else
             s = x0 + (((x1 - x0) * (int32_t)f) >> 14);
-        if (v->gain != 256)                     /* NORMALISE (the edit) */
-            s = clampi((s * v->gain) >> 8, -32767, 32767);
         s = sat(s * v->drive) & m;
         v->g += v->gstep;
         if ((v->gstep > 0 && v->g > v->gtgt) || (v->gstep < 0 && v->g < v->gtgt))
             v->g = v->gtgt;
         out[i] += (s * v->g) >> 15;
-        if (v->rev) {
+        if (v->loop) {                          /* between its start and its end: round again, or back and forth */
+            uint32_t np, over, ll = v->hi - v->ls;
+            if (v->rev) {
+                np = v->pos > v->step ? v->pos - v->step : 0u;
+                if (np <= v->ls) {
+                    over = v->ls - np < ll ? v->ls - np : ll - 1u;
+                    if (v->loop == 2u) { np = v->ls + over; v->rev = 0; }
+                    else np = v->hi - over;
+                }
+            } else {
+                np = v->pos + v->step;
+                if (np >= v->hi) {
+                    over = np - v->hi < ll ? np - v->hi : ll - 1u;
+                    if (v->loop == 2u) { np = v->hi - over; v->rev = 1; }
+                    else np = v->ls + over;
+                }
+            }
+            v->pos = np;
+        } else if (v->rev) {
             if (v->pos <= v->lo + v->step) { v->on = 0; break; }
             v->pos -= v->step;
         } else {
@@ -805,6 +847,10 @@ static void track_chunk(uint32_t t, int32_t *out)
         active = 1;
     } else {
         if (cpu_shed >= 3u) smp[t][smp_next[t]].on = 0;
+        if (!v->stage) {                        /* a loop has no end of its own: the envelope's is the end */
+            if (smp[t][0].loop) smp[t][0].on = 0;
+            if (smp[t][1].loop) smp[t][1].on = 0;
+        }
         smp_chunk(&smp[t][0], raw);
         smp_chunk(&smp[t][1], raw);
         if (ton < 32767)

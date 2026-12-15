@@ -25,7 +25,7 @@ typedef struct {
 typedef struct {
     uint8_t engine, preset;
     int8_t p[NPARAM];
-    uint8_t sat, pad;                           /* sat: the SAT send (FX, SENDS), 0..15 (0.4's projects: 0) */
+    uint8_t sat, pad;                           /* sat: the SAT send (FX, SENDS), 0..15 (0.4's projects: 0); a sample's: bits 0-1 ALIAS (0 off, 1 on, 2 AMIGA), bits 2-3 LOOP (0 off, 1 forward, 2 alternating) */
 } sound_t;
 typedef struct {
     uint8_t pat, rep;                           /* a song entry: the pattern, played rep times (1..16) */
@@ -47,10 +47,12 @@ typedef struct {
 typedef struct {
     uint16_t start, end;                        /* where it plays, in 65536ths of the sound */
     uint16_t sl[16];                            /* the slices' starts (MANUAL), in 65536ths; else 16 even ones */
-    uint16_t gain;                              /* Q8: 256 as recorded (NORMALISE sets it from the peak) */
+    uint16_t gain;                              /* (format 9) where the loop starts, in 65536ths (never before the start); before: NORMALISE's gain */
     uint8_t rev, manual, norm, pad;
 } sedit_t;
 /* how many slices the sample edit has: 1..16 (the spare byte; 0 is 16, as in every project saved before) */
+#define SND_PLAY(t) (prj.snd[t].pad & 3u)
+#define SND_LOOP(t) ((prj.snd[t].pad >> 2) & 3u)
 static uint32_t sed_n(const sedit_t *e) { return e->pad >= 1u && e->pad < 16u ? e->pad : 16u; }
 /* the groove (M8's): the ticks of each row in turn (6 a straight 16th), in place of the swing when on */
 typedef struct {
@@ -58,7 +60,7 @@ typedef struct {
     uint8_t len, on, pad[2];                    /* len 1..16 */
 } groove_t;
 #define PRJ_MAGIC 0x4157414Bu                   /* "KAWA" */
-#define PRJ_VERSION 8u
+#define PRJ_VERSION 9u
 typedef struct {
     uint32_t magic, version;
     char name[16];

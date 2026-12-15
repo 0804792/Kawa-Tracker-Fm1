@@ -304,6 +304,59 @@ int main(void)
         usr_hdr[1].len = 0;
         printf("7. a sound of 140,000 frames: the slices start where they should\n");
     }
+    {                                           /* LOOP (notes): forward goes round, alternating goes back and forth, a key up ends it; off plays once */
+        static uint8_t lp[6000];
+        const smpv_t *v;
+        uint32_t m, b, flips, last, i, entered;
+        for (i = 0; i < sizeof lp; i++) {                       /* a sine of 100 frames: rising zero crossings to snap to */
+            int32_t x = sine((uint32_t)(i % 100u) * (0xFFFFFFFFu / 100u)) / 4, best = 0, bd = 1 << 30, q;
+            for (q = 0; q < 256; q++) { int32_t dd = BRK_ULAW[q] - x; if (dd < 0) dd = -dd; if (dd < bd) { bd = dd; best = q; } }
+            lp[i] = (uint8_t)best;
+        }
+        usr_hdr[1].magic = USR_MAGIC; usr_hdr[1].len = sizeof lp; usr_hdr[1].rate = 44100; usr_hdr[1].name[0] = 'L'; usr_hdr[1].name[1] = 0;
+        usr_data[1] = lp;
+        for (m = 0; m < 3u; m++) {
+            fresh();
+            prj.snd[5].engine = E_SAMPLE;
+            prj.snd[5].p[P_SRC] = 1;
+            prj.snd[5].p[P_SMODE] = 1;
+            prj.snd[5].p[P_STUNE] = 0;
+            prj.snd[5].p[P_ATT] = 0; prj.snd[5].p[P_SUS] = 15; prj.snd[5].p[P_REL] = 2;
+            prj.snd[5].pad = (uint8_t)(m << 2);
+            sed_reset(&prj.sed[5]);
+            prj.sed[5].gain = 21845u;                           /* the loop starts a third of the way in (frame 2000) */
+            sed_fix(&prj.sed[5]);
+            ev_push(EV_ON, 5, 60, 12, 0, 0);
+            block();
+            v = &smp[5][smp_next[5] ^ 1u];
+            b = 0; flips = 0; last = v->rev; entered = 0;
+            for (i = 0; i < 80u; i++) {                         /* ~20000 frames: 3 passes of the 6000 */
+                block();
+                v = &smp[5][smp_next[5] ^ 1u];
+                if (v->on && v->loop) {
+                    if (v->pos >= v->ls) entered = 1u;
+                    if (entered && (v->pos < v->ls || v->pos > v->hi)) b++;
+                    if (v->rev != last) { flips++; last = v->rev; }
+                }
+            }
+            v = &smp[5][smp_next[5] ^ 1u];
+            if (m == 0u) {
+                CHECK(!v->on, "7. LOOP off: the sound played once and ended");
+            } else {
+                CHECK(v->on && v->loop == m, "7. LOOP %u: still playing after three times its length", m);
+                CHECK(b == 0, "7. LOOP %u: the position left the loop %u times", m, b);
+                CHECK(m == 1u ? flips == 0 : flips >= 4u, "7. LOOP %u: %u turns", m, flips);
+                CHECK(v->ls >= (1990u << SMP_Q) && v->ls <= (2110u << SMP_Q), "7. LOOP %u: it starts at frame %u (want about 2000, moved to a zero crossing)", m, v->ls >> SMP_Q);
+                ev_push(EV_OFF, 5, 60, 0, 0, 0);
+                for (i = 0; i < 400u; i++) block();
+                v = &smp[5][smp_next[5] ^ 1u];
+                CHECK(!v->on, "7. LOOP %u: the key up ended it (release)", m);
+            }
+        }
+        usr_data[1] = 0;
+        usr_hdr[1].len = 0;
+        printf("7. LOOP: off plays once; forward and alternating hold the note until it is released\n");
+    }
     {                                           /* PLAY: SMOOTH interpolates, HOLD does not, AMIGA is HOLD through a low-pass */
         static uint8_t sq[4096];
         smpv_t vs;
@@ -315,7 +368,7 @@ int main(void)
             memset(&vs, 0, sizeof vs);
             vs.on = 1; vs.d = sq; vs.lo = 0; vs.hi = 4000u << SMP_Q; vs.pos = 2u << SMP_Q;
             vs.step = 1u << (SMP_Q - 1u); vs.step0 = vs.step;                      /* half a frame a sample */
-            vs.g = 32767; vs.gtgt = 32767; vs.gstep = 0; vs.rel = 2; vs.drive = 1; vs.gain = 256; vs.play = (uint8_t)m;
+            vs.g = 32767; vs.gtgt = 32767; vs.gstep = 0; vs.rel = 2; vs.drive = 1; vs.play = (uint8_t)m;
             memset(o[m], 0, sizeof o[m]);
             smp_chunk(&vs, o[m]);
             for (i = 1; i < 16u; i++) {
@@ -339,10 +392,6 @@ int main(void)
         prj.snd[5].p[P_SRC] = 0;
         prj.snd[5].p[P_SMODE] = 1;
         sed_reset(&prj.sed[5]);
-        prj.sed[5].norm = 1;
-        sed_normalise(5);
-        CHECK(prj.sed[5].gain >= 1900u && prj.sed[5].gain <= 2200u, "7. NORMALISE: gain %u (want ~x8: 2000)", prj.sed[5].gain);
-        printf("7. NORMALISE on a sound at -18 dB: x%u.%u\n", prj.sed[5].gain / 256u, prj.sed[5].gain % 256u * 10u / 256u);
     }
     /* 8. the MIDI clock in: START, then 120 BPM; the rows follow the ticks, the tempo is measured; 150 BPM; STOP */
     fresh();

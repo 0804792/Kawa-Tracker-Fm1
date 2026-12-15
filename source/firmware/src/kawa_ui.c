@@ -883,8 +883,9 @@ static void draw_smp(uint32_t t, uint16_t col, int edit)
         g_rect(8 + a, 58, 2, 82, edit && se_cur == 0u ? KNOB_COL[0] : C_GOLD);
         g_rect(6 + b, 58, 2, 82, edit && se_cur == 1u ? KNOB_COL[0] : C_GOLD);
     }
+    if (SND_LOOP(t) && !slices)                 /* where a loop starts */
+        g_rect(8 + (int32_t)((uint32_t)se->gain * 224u >> 16), 58, 1, 82, KNOB_COL[3]);
     if (se->rev) g_icon(222, 60, ICO_REV, C_GOLD, 1);
-    if (se->norm) g_icon(210, 60, ICO_VOL, C_GOLD, 1);
 }
 
 static void sed_mark_text(uint32_t t, char *n, char *pos)   /* SAMPLE EDIT: the marker chosen, where it is */
@@ -905,31 +906,40 @@ static void sed_mark_text(uint32_t t, char *n, char *pos)   /* SAMPLE EDIT: the 
     str_cat(fmt_u(pos, f * 1000u / (rate ? rate : 22050u), 0), "MS");
 }
 
-static void smp_cards(uint32_t t)               /* SAMPLE EDIT's knobs (the notes mode): where it starts and ends */
+static void smp_ms(char *out, uint32_t t, uint32_t v, int is_end)   /* a marker's place, in ms of the sound */
+{
+    const uint8_t *d;
+    uint32_t len = 1, rate = 22050, f;
+    if (!smp_source((uint32_t)clampi(prj.snd[t].p[P_SRC], 0, SRC_N - 1), &d, &len, &rate)) len = 0;
+    f = is_end && v >= 65535u ? len : sed_at(v, len);
+    out[0] = 0;
+    str_cat(fmt_u(out, f * 1000u / (rate ? rate : 22050u), 0), "MS");
+}
+
+static void smp_cards(uint32_t t)               /* SAMPLE EDIT's knobs (the notes mode): START, END, LOOP, LOOP START */
 {
     const sedit_t *se = &prj.sed[t];
-    char n[12], pos[12];
-    const char *nm[2], *val[2];
-    int32_t num[2];
-    uint32_t i, v = se_cur == 0u ? se->start : se_cur == 1u ? se->end : se->sl[se_cur - 1u];
-    sed_mark_text(t, n, pos);
-    nm[0] = TR("DEPLACE", "MOVE", "MOVER");
-    nm[1] = TR("PRECIS", "FINE", "FINO");
-    val[0] = n;
-    val[1] = pos;
-    num[0] = num[1] = (int32_t)(v >> 8);
+    static const char *const LOOP_TXT[3] = {"OFF", "FWD", "ALT"};
+    char a[12], b[12], c[12];
+    const char *nm[4], *val[4];
+    int32_t num[4], den[4];
+    uint32_t i, lp = SND_LOOP(t) > 2u ? 0u : SND_LOOP(t);
+    smp_ms(a, t, se->start, 0);
+    smp_ms(b, t, se->end, 1);
+    smp_ms(c, t, se->gain, 0);
+    nm[0] = TR("DEBUT", "START", "INICIO");
+    nm[1] = TR("FIN", "END", "FIN");
+    nm[2] = TR("BOUCLE", "LOOP", "BUCLE");
+    nm[3] = TR("DEB BOUCLE", "LOOP ST", "INI BUCLE");
+    val[0] = a; val[1] = b; val[2] = LOOP_TXT[lp]; val[3] = c;
+    num[0] = (int32_t)(se->start >> 8); den[0] = 255;
+    num[1] = (int32_t)(se->end >> 8); den[1] = 255;
+    num[2] = (int32_t)lp; den[2] = 2;
+    num[3] = (int32_t)(se->gain >> 8); den[3] = 255;
     for (i = 0; i < 4u; i++) {
-        if (i >= 2u) {
-            if (g_vis(144, 80)) {
-                g_rect((int32_t)i * 60, 144, 60, 80, C_BG);
-                card(i, 1 + (int32_t)i * 60, 146, 76, "", "", 0, 0);
-            }
-            hint_none(i);
-            continue;
-        }
         if (g_vis(144, 80)) {
             g_rect((int32_t)i * 60, 144, 60, 80, C_BG);
-            card(i, 1 + (int32_t)i * 60, 146, 76, nm[i], val[i], num[i], 255);
+            card(i, 1 + (int32_t)i * 60, 146, 76, nm[i], val[i], num[i], den[i]);
         }
         hint(i, nm[i], "", val[i]);
     }
@@ -1089,7 +1099,7 @@ static void sli_cards(uint32_t t, uint32_t sp)
             num = se->rev;
         } else if (sp == SP_SON2 && i == 0u) {
             static const char *const PLAY_TXT[3] = {"OFF", "ON", "AMIGA"};   /* ALIAS: off = smooth, on = no interpolation, AMIGA: and its low-pass */
-            uint32_t pl = prj.snd[t].pad > 2u ? 0u : prj.snd[t].pad;
+            uint32_t pl = SND_PLAY(t) > 2u ? 0u : SND_PLAY(t);
             nm = "ALIAS";
             str_cat(s, PLAY_TXT[pl]);
             num = (int32_t)pl;
@@ -2179,9 +2189,9 @@ static const help_t HELP_TABLE[LANG_N] = {
     {{"NEXT PAGE", "TRACK", "TABLE ROW"}, {"ROW 0: SPEED LENGTH LOOP", "K4 ON ROW 0: ON / OFF", "ARP: CLEARS THE STEP"}},
     {{"PAG. SIGUIENTE", "PISTA", "FILA TABLA"}, {"FILA 0: VELOC LARGO BUCLE", "K4 EN LA FILA 0: ACTIVA", "ARP: BORRA EL PASO"}}};
 static const help_t HELP_SMP[LANG_N] = {
-    {{"PAGE SUIVANTE", "PISTE", "DEBUT FIN TRANCHE"}, {"K1: DEPLACE  K2: PRECIS", "K3 K4: LIBRES", "ARP: TRANCHES EGALES"}},
-    {{"NEXT PAGE", "TRACK", "START END SLICE"}, {"K1: MOVE  K2: FINE", "K3 K4: FREE", "ARP: EVEN SLICES"}},
-    {{"PAG. SIGUIENTE", "PISTA", "INICIO FIN CORTE"}, {"K1: MOVER  K2: FINO", "K3 K4: LIBRES", "ARP: CORTES IGUALES"}}};
+    {{"PAGE SUIVANTE", "PISTE", "DEBUT FIN TRANCHE"}, {"K1 DEBUT  K2 FIN", "K3 BOUCLE  K4 DEB BOUCLE", "BOUCLE: AU PASSAGE A ZERO"}},
+    {{"NEXT PAGE", "TRACK", "START END SLICE"}, {"K1 START  K2 END", "K3 LOOP  K4 LOOP START", "LOOPS JOIN AT ZERO CROSSING"}},
+    {{"PAG. SIGUIENTE", "PISTA", "INICIO FIN CORTE"}, {"K1 INICIO  K2 FIN", "K3 BUCLE  K4 INI BUCLE", "BUCLE: EN CRUCE POR CERO"}}};
 static const help_t HELP_CHOP[LANG_N] = {
     {{"PAGE SUIVANTE", "PISTE", "DEBUT FIN TRANCHE"}, {"K1: DEPLACE  K2: PRECIS", "K3 COUPES  K4 FIT", "ARP: EGALES  TOUCHES: CHOIX"}},
     {{"NEXT PAGE", "TRACK", "START END SLICE"}, {"K1: MOVE  K2: FINE", "K3 SLICES", "ARP: EVEN  KEYS: SLICE"}},
@@ -2633,7 +2643,7 @@ static void smp_even(sedit_t *se)               /* the slices even again across 
     for (k = 0; k < 16u; k++)
         se->sl[k] = (uint16_t)(k < sed_n(se) ? se->start + ((uint32_t)(se->end - se->start) * k) / sed_n(se) : se->end);
 }
-static void smp_edit_turn(uint32_t t, uint32_t i, int32_t d)   /* SAMPLE EDIT: K1 K2 move the marker, K3 K4 */
+static void chop_edit_turn(uint32_t t, uint32_t i, int32_t d)   /* CHOP: K1 K2 move the marker */
 {
     sedit_t *se = &prj.sed[t];
     if (i < 2u) {
@@ -2655,7 +2665,19 @@ static void smp_edit_turn(uint32_t t, uint32_t i, int32_t d)   /* SAMPLE EDIT: K
         }
     } else
         return;                                 /* (K3 K4: nothing; NORMALISE is gone, REVERSE is on the SOUND page) */
-    sed_normalise(t);
+    touched();
+}
+
+static void smp_edit_turn(uint32_t t, uint32_t i, int32_t d)   /* SAMPLE EDIT (notes): K1 START, K2 END, K3 LOOP, K4 LOOP START */
+{
+    sedit_t *se = &prj.sed[t];
+    if (i == 0u) se->start = (uint16_t)clampi((int32_t)se->start + d * 128, 0, 65535);
+    else if (i == 1u) se->end = (uint16_t)clampi((int32_t)se->end + d * 128, 0, 65535);
+    else if (i == 2u) prj.snd[t].pad = (uint8_t)((prj.snd[t].pad & 3u) | (uint32_t)clampi((int32_t)SND_LOOP(t) + d, 0, 2) << 2);
+    else se->gain = (uint16_t)clampi((int32_t)se->gain + d * 128, 0, 65535);
+    sed_fix(se);
+    if (!sq_play && i != 2u)                    /* hear it: the sound from its start */
+        try_note(t, 60u, 12, 0, 0);
     touched();
 }
 
@@ -2699,7 +2721,7 @@ static void knob(uint32_t i, int32_t d)
             sedit_t *cs = &prj.sed[t];
             if (i < 2u) {
                 undo_push_snd(t, 1);
-                smp_edit_turn(t, i, d);
+                chop_edit_turn(t, i, d);
             } else if (i == 2u) {
                 int32_t n = clampi((int32_t)sed_n(cs) + d, 1, 16);
                 undo_push_snd(t, 1);
@@ -2707,7 +2729,6 @@ static void knob(uint32_t i, int32_t d)
                 smp_even(cs);                   /* (a new count: the slices even again) */
                 if (se_cur > (uint32_t)n) se_cur = (uint8_t)n;
                 sed_fix(cs);
-                sed_normalise(t);
                 touched();
             } else if (i == 3u) {                   /* FIT */
                 undo_push_snd(t, 1);
@@ -2721,11 +2742,10 @@ static void knob(uint32_t i, int32_t d)
             if (sp == SP_SON1 && i == 3u) {
                 undo_push_snd(t, 1);
                 cs->rev = (uint8_t)(d > 0);
-                sed_normalise(t);
                 touched();
             } else if (sp == SP_SON2 && i == 0u) {  /* PLAY */
                 undo_push_snd(t, 1);
-                prj.snd[t].pad = (uint8_t)clampi((int32_t)(prj.snd[t].pad > 2u ? 0u : prj.snd[t].pad) + d, 0, 2);
+                prj.snd[t].pad = (uint8_t)((prj.snd[t].pad & ~3u) | (uint32_t)clampi((int32_t)SND_PLAY(t) + d, 0, 2));
                 touched();
             } else
                 param_turn(t, sp == SP_SON1 ? i : 4u + i, d);
@@ -3119,7 +3139,6 @@ static void button_down(uint32_t b)
         } else if (page == PG_SOUND && (sp_at(trk(), snd_page) == SP_SMP || sp_at(trk(), snd_page) == SP_CHOP)) {
             undo_push_snd(trk(), 0);
             smp_even(&prj.sed[trk()]);
-            sed_normalise(trk());
             touched();
             toast(TR("TRANCHES EGALES", "EVEN SLICES", "CORTES IGUALES"));
         }

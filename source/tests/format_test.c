@@ -25,7 +25,7 @@ static void v5_defaults_check(const char *what)
     uint32_t t, i;
     for (t = 0; t < NTRK; t++) {
         CHECK(!prj.tbl[t].on && prj.tbl[t].speed == 6u && prj.tbl[t].len == 4u, "%s: track %u's table not off", what, t + 1u);
-        CHECK(prj.sed[t].start == 0u && prj.sed[t].end == 65535u && prj.sed[t].gain == 256u && !prj.sed[t].manual &&
+        CHECK(prj.sed[t].start == 0u && prj.sed[t].end == 65535u && prj.sed[t].gain == 0u && !prj.sed[t].manual &&
               !prj.sed[t].rev && !prj.sed[t].norm, "%s: track %u's sample edit not whole", what, t + 1u);
         for (i = 0; i < 16u; i++)
             CHECK(prj.sed[t].sl[i] == i * 4096u, "%s: track %u's slice %u not even", what, t + 1u, i + 1u);
@@ -107,13 +107,12 @@ int main(void)
     prj.sed[5].manual = 1;
     for (k = 0; k < 16u; k++) prj.sed[5].sl[k] = (uint16_t)(4000u + k * 3500u);
     prj.sed[5].rev = 1;
-    prj.sed[5].norm = 1;
-    prj.sed[5].gain = 700;
+    prj.sed[5].gain = 700;                      /* (where a loop starts) */
+    prj.snd[5].pad = 1u | (2u << 2);            /* ALIAS on, LOOP alternating */
     prj.grv.on = 1;
     prj.grv.len = 3;
     prj.grv.tick[0] = 8; prj.grv.tick[1] = 4; prj.grv.tick[2] = 6;
     prj_sanitize();
-    sed_normalise(5);
     CHECK(prj_save(3) == 0, "the save failed");
     want = prj;                                 /* (as saved: its slot, its CRC) */
     CHECK(slot_valid(3, 0) == (int)PRJ_VERSION, "format %u: not seen as it is", PRJ_VERSION);
@@ -176,6 +175,26 @@ int main(void)
         CHECK(prj_save(2) == 0 && (prj_new(), prj_load(2) == 0), "6: the round trip failed");
         CHECK(prj.snd[5].p[P_FIT] == 3 && prj.snd[5].pad == 2, "6: FIT and PLAY did not come back (%d, %u)", prj.snd[5].p[P_FIT], prj.snd[5].pad);
         printf("6. a format-7 project: FIT off, PLAY smooth; the new values are kept: %s\n", fails ? "NO" : "ok");
+    }
+    /* 7. a project of format 8: NORMALISE is gone; the gain field is where a loop starts now (at the start) */
+    {
+        uint8_t *fl = host_flash[2];
+        uint32_t body = prj_body(PRJ_VERSION), off, c = 0xFFFFFFFFu, h8 = 8u;
+        prj_new();
+        prj.sed[5].norm = 1;
+        prj.sed[5].gain = 2000;
+        CHECK(prj_save(2) == 0, "7: the save failed");
+        memcpy(fl + 4, &h8, 4);
+        for (off = 0; off < body; off += 256u) {
+            uint32_t n = body - off < 256u ? body - off : 256u;
+            c = crc_step(c, fl + off, n);
+        }
+        c = ~c;
+        memcpy(fl + body, &c, 4);
+        prj_new();
+        CHECK(prj_load(2) == 0, "7: refused");
+        CHECK(!prj.sed[5].norm && prj.sed[5].gain == prj.sed[5].start, "7: norm %u gain %u after format 8", prj.sed[5].norm, prj.sed[5].gain);
+        printf("7. a format-8 project: NORMALISE off, the loop starts at the start: %s\n", fails ? "NO" : "ok");
     }
     printf("sizes: cell %u B, pattern %u B, project %u B of a %u B slot\n", (unsigned)sizeof(cell_t),
            (unsigned)sizeof(pat_t), (unsigned)sizeof(project_t), SLOT_SIZE);

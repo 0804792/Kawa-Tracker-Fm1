@@ -262,16 +262,15 @@ int main(void)
             prj.snd[5].p[P_VOL] = 15;
             prj.snd[5].p[P_SMODE] = (int8_t)(d & 1u);
             prj.snd[5].p[P_FIT] = (int8_t)(1 + d % 4u);
-            prj.snd[5].pad = (uint8_t)(d % 3u);
-            se->norm = 1;
-            se->gain = 4096;
+            prj.snd[5].pad = (uint8_t)((d % 3u) | ((d + 1u) % 3u) << 2);   /* ALIAS, and LOOP off, forward, alternating */
             se->rev = (uint8_t)(d % 3u != 0u);
             se->manual = (uint8_t)(d >= 2u);
             se->start = (uint16_t)(d == 1u ? 65535u - 512u : 0u);
             se->end = (uint16_t)(d == 1u ? 65535u : d == 4u ? 600u : 65535u);
             for (j = 0; j < 16u; j++) se->sl[j] = (uint16_t)(d == 2u ? 30000u : j * 4096u);
             sed_fix(se);
-            se->gain = 4096;                    /* (x16: more than any sound needs) */
+            se->gain = (uint16_t)(d * 9000u);   /* (where a loop starts) */
+            sed_fix(se);
             prj.tbl[5].on = 1;
             prj.tbl[5].speed = 1;
             prj.tbl[5].len = 2;
