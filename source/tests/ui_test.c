@@ -911,6 +911,24 @@ int main(void)
         usr_hdr[2].rsv[1] = 3u | (2u << 8);
         param_turn(5, P_SRC, -1);
         CHECK(prj.snd[5].p[P_SMODE] == 1, "23. a sound sent for notes: NOTES");
+        {                                       /* ... and a factory sound that uses it (MY SAMPLE n is CHOP, SAMPLER n is NOTES) */
+            uint32_t pc = preset_named(E_SAMPLE, 2), ps = preset_named(E_SAMPLE, 2);
+            uint32_t q;
+            for (q = 0; q < NPRESET; q++)       /* the two factory sounds that play MY 3: one for chopping, one for notes */
+                if (PRESETS[q].engine == E_SAMPLE && PRESETS[q].s[0] == 2)
+                    { if (PRESETS[q].s[1] == 0) pc = q; else ps = q; }
+            usr_hdr[2].rsv[1] = 3u | (2u << 8);
+            sound_preset(5, pc);
+            CHECK(prj.snd[5].p[P_SRC] == 2 && prj.snd[5].p[P_SMODE] == 1 && sound_is_preset(5), "23. preset on a notes sound: NOTES, still a preset (%d)", prj.snd[5].p[P_SMODE]);
+            usr_hdr[2].rsv[1] = 3u | (1u << 8);
+            sound_preset(5, ps);
+            CHECK(prj.snd[5].p[P_SMODE] == 0 && sound_is_preset(5), "23. preset on a chop sound: CHOP (%d)", prj.snd[5].p[P_SMODE]);
+            usr_hdr[2].rsv[1] = 3u;
+            sound_preset(5, pc);
+            CHECK(prj.snd[5].p[P_SMODE] == 0 && sound_is_preset(5), "23. preset on a sound with no mode: the preset's own (%d)", prj.snd[5].p[P_SMODE]);
+            sound_preset(5, ps);
+            CHECK(prj.snd[5].p[P_SMODE] == 1 && sound_is_preset(5), "23. ... SAMPLER n is NOTES (%d)", prj.snd[5].p[P_SMODE]);
+        }
         usr_data[2] = usr_data[3] = 0;
         printf("23. SOURCE sets the mode a sound was sent for: ok\n");
     }

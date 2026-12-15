@@ -73,6 +73,13 @@ static void sound_mix_default(uint32_t t)
     p[P_LFOW] = 0;
 }
 
+static int32_t smp_mode_for(int32_t src, int32_t dflt)   /* a MY sound sent for chopping or for notes: its mode wins over the preset's */
+{
+    if (src >= 0 && src < (int32_t)NUSR && usr_data[src] && USR_MODE(src))
+        return USR_MODE(src) == 1u ? 0 : 1;
+    return dflt;
+}
+
 static void sound_preset(uint32_t t, uint32_t k)   /* a factory sound: SOUND and the envelope (the rest stays) */
 {
     const preset_t *pr = &PRESETS[k % NPRESET];
@@ -87,6 +94,8 @@ static void sound_preset(uint32_t t, uint32_t k)   /* a factory sound: SOUND and
         prj.snd[t].p[P_ATT + i] = pr->env[i];
     if (pr->engine == E_FM)
         fm_patch_load(t);
+    if (pr->engine == E_SAMPLE)
+        prj.snd[t].p[P_SMODE] = (int8_t)smp_mode_for(prj.snd[t].p[P_SRC], prj.snd[t].p[P_SMODE]);
     sound_build(t);
 }
 static int sound_is_preset(uint32_t t)          /* the sound is still its preset (no '*') */
@@ -96,7 +105,8 @@ static int sound_is_preset(uint32_t t)          /* the sound is still its preset
     if (pr->engine != prj.snd[t].engine)
         return 0;
     for (i = 0; i < 8u; i++)
-        if (prj.snd[t].p[P_S0 + i] != pr->s[i] && PDESC[pr->engine][P_S0 + i].name[0])
+        if (prj.snd[t].p[P_S0 + i] != (pr->engine == E_SAMPLE && P_S0 + i == P_SMODE ? smp_mode_for(pr->s[0], pr->s[i]) : pr->s[i]) &&
+            PDESC[pr->engine][P_S0 + i].name[0])
             return 0;
     for (i = 0; i < 4u; i++)
         if (prj.snd[t].p[P_ATT + i] != pr->env[i])
