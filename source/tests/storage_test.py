@@ -165,7 +165,7 @@ def take_upload(nwrites):
 def n_chunks(n): return (n + 255) // 256
 
 b = nxt(INFO)
-check(b[0] == 0 and bytes(b[1:5]) == b"KAWA" and b[9] == 16 and b[13] == 37 and b[14] == 37 and b[15] == 2, "INFO: 16 entries, 37 sectors, all free, protocol 2")
+check(b[0] == 0 and bytes(b[1:5]) == b"KAWA" and b[9] == 16 and b[13] == 37 and b[14] == 37 and b[15] == 3, "INFO: 16 entries, 37 sectors, all free, protocol 3")
 check(all(x == 0 for x in take_upload(n_chunks(3000))), "entry 0: 1 sector, 3000 B accepted")
 check(all(x == 0 for x in take_upload(n_chunks(10000))), "entry 1: 3 sectors, 10000 B accepted")
 check(all(x == 0 for x in take_upload(n_chunks(36608))), "entry 2: BEGIN without a size takes 9 sectors, 36608 B accepted")

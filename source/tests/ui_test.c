@@ -893,6 +893,28 @@ int main(void)
     sq_req = 2; block();
     rec = 0;
 
+    {                                           /* 23. SOURCE follows the mode a sound was sent for (protocol 3) */
+        static uint8_t snd[2000];
+        fresh();
+        prj.snd[5].engine = E_SAMPLE;
+        prj.snd[5].p[P_SRC] = 0;
+        prj.snd[5].p[P_SMODE] = 1;
+        usr_hdr[2].magic = USR_MAGIC; usr_hdr[2].len = sizeof snd; usr_hdr[2].rate = 22050; usr_hdr[2].rsv[1] = 3u | (1u << 8);   /* MY 3: sent for chopping */
+        usr_data[2] = snd;
+        usr_hdr[3].magic = USR_MAGIC; usr_hdr[3].len = sizeof snd; usr_hdr[3].rate = 22050; usr_hdr[3].rsv[1] = 4u;   /* MY 4: no mode */
+        usr_data[3] = snd;
+        param_turn(5, P_SRC, 2);
+        CHECK(prj.snd[5].p[P_SRC] == 2 && prj.snd[5].p[P_SMODE] == 0, "23. a sound sent for chopping: MODE is CHOP (%d)", prj.snd[5].p[P_SMODE]);
+        prj.snd[5].p[P_SMODE] = 1;
+        param_turn(5, P_SRC, 1);
+        CHECK(prj.snd[5].p[P_SRC] == 3 && prj.snd[5].p[P_SMODE] == 1, "23. a sound with no mode leaves it (%d)", prj.snd[5].p[P_SMODE]);
+        usr_hdr[2].rsv[1] = 3u | (2u << 8);
+        param_turn(5, P_SRC, -1);
+        CHECK(prj.snd[5].p[P_SMODE] == 1, "23. a sound sent for notes: NOTES");
+        usr_data[2] = usr_data[3] = 0;
+        printf("23. SOURCE sets the mode a sound was sent for: ok\n");
+    }
+
     printf("ui_test: %s\n", fails ? "FAILED" : "passed");
     return fails != 0;
 }

@@ -500,6 +500,33 @@ test("sixteen sounds fit on the page; the memory counter follows, goes red when 
     await ctx.close();
 });
 
+test("the sounds fit in total but the free space is in pieces: the counter says so, Send waits; a mode is sent with the sound", async () => {
+    const { ctx, page } = await open();
+    await page.locator("#connect").click();
+    await page.waitForFunction(() => window.__kawaSamples.dev && window.__kawaSamples.dev.slots, null, { timeout: 10000 });
+    await page.evaluate(() => {                           // fifteen one-sector sounds with a free sector between each
+        const s = window.__kawaSamples.dev.slots;
+        for (let k = 0; k < 15; k++) Object.assign(s[k], { used: true, sectors: 1, sector: 2 * k, len: 3000, name: "X" + k });
+    });
+    const big = wav(22050, [tone(22050, 1.63, 220, 0.7, 4)]);       // 35 900 bytes: 9 sectors; 15 + 9 of 37 would do
+    await files(page, [["big.wav", big]]);
+    await settled(page, 1);
+    assert.match(await page.locator("#memtext").innerText(), /not in one piece/);
+    assert.equal(await page.locator("#send").isDisabled(), true);
+    assert.match(await page.locator("#why").innerText(), /split into pieces/);
+    await ctx.close();
+    const m = await open();
+    await files(m.page, [["kick.wav", F.kick], ["hat.wav", F.hat]]);
+    await settled(m.page, 2);
+    await m.page.locator(".item").nth(0).locator("select.mode").selectOption("1");
+    await m.page.locator(".item").nth(1).locator("select.mode").selectOption("2");
+    await m.page.locator("#send").click();
+    await m.page.waitForFunction(() => /^Done: 2 sounds sent/.test(document.getElementById("summary").textContent), null, { timeout: 15000 });
+    const flags = await m.page.evaluate(() => [0, 1].map(k => (window.__dev.usrHdr[k].rsv1 >>> 8) & 3));
+    assert.deepEqual(flags, [1, 2], "the FM-1 keeps the mode each sound was sent for");
+    await m.ctx.close();
+});
+
 test("Tidy slots closes the gaps after a question; Erase all samples empties the FM-1 after a question", async () => {
     const { ctx, page } = await open();
     await files(page, [["a.wav", F.kick], ["b.wav", F.snare], ["c.wav", F.hat]]);

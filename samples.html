@@ -349,7 +349,27 @@ function memPlan() {
         if (!replaced.has(k)) used += n;
     });
     jobs.forEach(i => { need += K.sectorsFor(i.prep.data.length); });
-    return { total, used, need, usedAll, jobs: jobs.length, over: used + need > total };
+    /* where they would go: the firmware's placement (the smallest hole that holds the sound; the biggest sounds go first), so that
+     * "it fits in total, not in one piece" is said before the send and not after it */
+    let frag = false;
+    if (dev && dev.slots && used + need <= total) {
+        const occ = new Array(total).fill(0);
+        dev.slots.forEach((st, k) => { if (st && st.used) { const n = st.sectors || K.sectorsFor(st.len || 0), s0 = st.sector || 0; for (let q = 0; q < n && s0 + q < total; q++) occ[s0 + q] = k + 1; } });
+        const order = jobs.slice().sort((a, b) => b.prep.data.length - a.prep.data.length || a.slot - b.slot);
+        for (const j of order) {
+            for (let q = 0; q < total; q++) if (occ[q] === j.slot + 1) occ[q] = 0;       // (the sound it replaces goes first)
+            const n = K.sectorsFor(j.prep.data.length);
+            let run = 0, best = -1, bestRun = 1e9;
+            for (let q = 0; q <= total; q++) {
+                if (q < total && !occ[q]) { run++; continue; }
+                if (run >= n && run < bestRun) { bestRun = run; best = q - run; }
+                run = 0;
+            }
+            if (best < 0) { frag = true; break; }
+            for (let q = 0; q < n; q++) occ[best + q] = j.slot + 1;
+        }
+    }
+    return { total, used, need, usedAll, jobs: jobs.length, over: used + need > total, frag };
 }
 function renderMem() {
     const m = memPlan(), kb = n => Math.round(n * 4096 / 1024);
@@ -358,8 +378,9 @@ function renderMem() {
     if (!dev || !dev.slots) t += (m.need ? m.need + " of " + m.total + " sectors (" + kb(m.need) + " of " + kb(m.total) + " KB) for the sounds below" : m.total + " sectors (" + kb(m.total) + " KB) on the FM-1");
     else t += (m.used + m.need) + " of " + m.total + " sectors (" + kb(m.used + m.need) + " of " + kb(m.total) + " KB)" + (m.need ? ", with the sounds below" : "") + ".";
     if (m.over) t += " Too much: remove a sound or use a lower sample rate.";
+    else if (m.frag) t += " It fits in total but not in one piece: the free space is split up. Use Erase all samples and send the whole set again, or send a smaller sound.";
     txt.textContent = t;
-    txt.classList.toggle("over", m.over);
+    txt.classList.toggle("over", m.over || m.frag);
     $("memused").style.width = Math.min(100, 100 * m.used / m.total) + "%";
     $("memnew").style.width = Math.min(100 - Math.min(100, 100 * m.used / m.total), 100 * m.need / m.total) + "%";
 }
@@ -532,7 +553,7 @@ function addFiles(files) {
     let skipped = 0;
     for (const f of Array.from(files)) {
         if (items.length >= MAX_ITEMS) { skipped++; continue; }
-        const it = { id: nextId++, file: f, fileName: f.name, name: K.nameFromFile(f.name), rate: K.RATE, norm: true, alias: false, slot: -1, src: null, ab: null,
+        const it = { id: nextId++, file: f, fileName: f.name, name: K.nameFromFile(f.name), rate: K.RATE, norm: true, alias: false, mode: 0, slot: -1, src: null, ab: null,
                      prep: null, error: null, state: "loading", msg: "", msgCls: "", progress: 0, drawn: undefined };
         it.slot = freeSlot();
         items.push(it);
@@ -592,12 +613,13 @@ function buildItem(it) {
         '<label>Name<input class="name" type="text" maxlength="11" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>' +
         '<label>Rate<select class="rate"></select></label>' +
         '<label class="chk"><input type="checkbox" class="norm" checked> Normalise</label>' +
+        '<label>Plays as<select class="mode" title="What the SOURCE knob sets the track to when it picks this sound"><option value="0">leave the track as it is</option><option value="1">Chop (slices)</option><option value="2">Notes (keys)</option></select></label>' +
         '<label class="chk" title="No low-pass filter before the rate is lowered: the sound folds back on itself (aliasing), as on old samplers"><input type="checkbox" class="alias"> Aliasing (no filter)</label>' +
         '<div class="btns"><button type="button" class="play small"></button><button type="button" class="rm small danger">Remove</button></div></div></div>' +
         '<div class="bar" hidden><i></i></div><div class="imsg" role="status" aria-live="polite"></div>';
     const q = s => li.querySelector(s);
     it.el = { li, fname: q(".fname"), state: q(".state"), canvas: q(".wave"), info: q(".info"), kept: q(".kept i"), keptnote: q(".keptnote"),
-              slot: q("select.slot"), name: q("input.name"), rate: q("select.rate"), norm: q("input.norm"), alias: q("input.alias"), play: q(".play"), rm: q(".rm"), bar: q(".bar"), barfill: q(".bar i"), msg: q(".imsg") };
+              slot: q("select.slot"), name: q("input.name"), rate: q("select.rate"), norm: q("input.norm"), alias: q("input.alias"), mode: q("select.mode"), play: q(".play"), rm: q(".rm"), bar: q(".bar"), barfill: q(".bar i"), msg: q(".imsg") };
     it.el.fname.textContent = it.fileName;
     it.el.slot.onchange = () => { setSlot(it, +it.el.slot.value); };
     it.el.name.value = it.name;
@@ -610,6 +632,7 @@ function buildItem(it) {
     it.el.rate.onchange = () => { it.rate = +it.el.rate.value; changed(it); rebuild(it); };
     it.el.norm.onchange = () => { it.norm = it.el.norm.checked; changed(it); rebuild(it); };
     it.el.alias.onchange = () => { it.alias = it.el.alias.checked; changed(it); rebuild(it); };
+    it.el.mode.onchange = () => { it.mode = +it.el.mode.value; changed(it); };
     it.el.play.onclick = () => togglePlay(it);
     it.el.rm.onclick = () => removeItem(it);
     $("items").appendChild(li);
@@ -655,6 +678,8 @@ function updateItem(it) {
     });
     e.norm.checked = it.norm;
     e.norm.disabled = sending || it.state === "loading";
+    e.mode.value = String(it.mode);
+    e.mode.disabled = sending || it.state === "loading";
     e.alias.checked = it.alias;
     e.alias.disabled = sending || it.state === "loading";
     e.rate.value = String(it.rate);
@@ -767,7 +792,7 @@ function jobsToSend() { return items.filter(i => i.slot >= 0 && (i.state === "re
 function renderControls() {
     const jobs = jobsToSend(), bad = items.filter(i => i.state === "error" && i.slot >= 0);
     const noMidi = typeof navigator.requestMIDIAccess !== "function";
-    $("send").disabled = sending || noMidi || !jobs.length || memPlan().over;
+    $("send").disabled = sending || noMidi || !jobs.length || memPlan().over || memPlan().frag;
     $("connect").disabled = sending || noMidi;
     $("refresh").disabled = sending || !dev;
     $("eraseall").disabled = sending || !dev || !(dev.slots && dev.slots.some(st => st && st.used));
@@ -781,6 +806,7 @@ function renderControls() {
     else if (items.some(i => i.state === "loading")) why = "Reading your files…";
     else if (!jobs.length) why = bad.length ? "The sounds marked in red cannot be sent: remove them, or add other ones." : "Nothing to send: every sound is sent, or set to Don't send.";
     else if (memPlan().over) why = "The sounds do not fit in the sample memory (see step 1): remove one, or use a lower sample rate.";
+    else if (memPlan().frag) why = "The free space is split into pieces too small for these sounds (see step 1): Erase all samples and send the whole set, or send smaller sounds.";
     else why = jobs.length + (jobs.length === 1 ? " sound" : " sounds") + " to send: " + jobs.slice().sort((a, b) => a.slot - b.slot).map(i => (K.cleanName(i.name) || "SAMPLE") + " into " + slotLabel(i.slot)).join(", ") + ". KAWA must be stopped.";
     $("why").textContent = why;
     $("cancel").hidden = !sending;
@@ -799,7 +825,7 @@ async function send() {
         if (it.slot >= lim.slots) { it.state = "error"; it.error = new K.KawaError("badslot", { slot: it.slot }); }
         else if (it.prep.data.length > lim.cap) await rebuild(it);
     }
-    const jobs = batch.filter(i => i.state !== "error" && i.prep && i.prep.data.length <= lim.cap).sort((a, b) => a.slot - b.slot);
+    const jobs = batch.filter(i => i.state !== "error" && i.prep && i.prep.data.length <= lim.cap).sort((a, b) => b.prep.data.length - a.prep.data.length || a.slot - b.slot);   // (the biggest first: it takes the best place, the small ones fit round it)
     renderAll();
     if (!jobs.length) { say($("summary"), "Nothing could be sent.", "err"); return; }
     const replaced = jobs.filter(i => known(i.slot) && known(i.slot).used);
@@ -822,7 +848,7 @@ async function send() {
     window.addEventListener("beforeunload", guard);
     const total = jobs.reduce((s, i) => s + i.prep.data.length, 0);
     let before = 0;
-    const list = jobs.map(i => ({ slot: i.slot, data: i.prep.data, rate: i.prep.rate, name: K.cleanName(i.name) || "SAMPLE" }));
+    const list = jobs.map(i => ({ slot: i.slot, data: i.prep.data, rate: i.prep.rate, name: K.cleanName(i.name) || "SAMPLE", mode: i.mode }));
     const results = await K.sendAll(dev.fm1, list, {
         signal: ctl.signal,
         start: n => { const i = jobs[n]; i.state = "sending"; i.msg = "Sending to " + slotLabel(i.slot) + "…"; i.msgCls = ""; updateItem(i); },
@@ -847,7 +873,7 @@ async function send() {
     renderAll();
     if (ok.length && !failed.length && ok.length === jobs.length) {
         say($("summary"), ok.length === 1 ? "Done. On the FM-1: a track's SOUND page, engine SAMPLE, SOURCE = " + slotLabel(ok[0].result.slot) + "."
-            : "Done: " + ok.length + " sounds sent. On the FM-1: a track's SOUND page, engine SAMPLE, SOURCE = " + ok.map(r => slotLabel(r.result.slot)).join(", ") + ".", "ok");
+            : "Done: " + ok.length + " sounds sent. On the FM-1: a track's SOUND page, engine SAMPLE, SOURCE = " + ok.slice().sort((a, b) => a.result.slot - b.result.slot).map(r => slotLabel(r.result.slot)).join(", ") + ".", "ok");
     } else {
         const first = failed[0];
         say($("summary"), (ok.length ? ok.length + " of " + jobs.length + " sent. " : "Nothing was sent. ") + (first ? first.error.message : "") + " Press Send again to retry what is left.", "err");

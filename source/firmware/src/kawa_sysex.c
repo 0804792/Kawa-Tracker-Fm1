@@ -11,12 +11,13 @@
  * Frames: F0 7D 4B 57 cmd pack7(args) F7 ("KW", 7D: the non-commercial id; pack7: the updater's bit stream,
  * ota.c: 7 bits at a time, the low ones first). Every reply: the same cmd, pack7(rc, ...). Commands:
  *   1 INFO                           -> rc, "KAWA", version (4 chars), entries, slot capacity (3 B LE), sectors
- *                                       in the area, sectors free, protocol (2)
+ *                                       in the area, sectors free, protocol (3)
  *   2 BEGIN entry [sectors]          -> rc, entry        (stopped only: the sound holds while the flash is written;
  *                                       sectors: 1 to the area's size, 9 when left out)
  *   3 WRITE entry off(3 B LE) data   -> rc, entry, off   (off from 0, a multiple of 256, in order; data <= 256 B)
- *   4 END entry header(32 B)         -> rc, entry        (usr_hdr_t: magic, len, rate, name, crc; the firmware
- *                                       fills in rsv)
+ *   4 END entry header(36 B)         -> rc, entry        (usr_hdr_t: magic, len, rate, name, crc, rsv; the firmware fills in
+ *                                       rsv: where it lies. Protocol 3: bits 8 and 9 of rsv[1] are the computer's: the
+ *                                       mode the sound was sent for, 1 chop, 2 notes)
  *   5 ERASE entry                    -> rc, entry
  *   6 LIST [first]                   -> rc, first, count (<= 4), then per entry: used, rate (2 B), len (3 B),
  *                                       name (12 B), sectors, first sector
@@ -108,21 +109,22 @@ static int usr_check(uint32_t at, uint32_t ns, const usr_hdr_t *h)   /* a header
     return kw_crc(kw_xip(at + USR_DATA), h->len) == h->crc;
 }
 
-/* the first run of ns free sectors (the entry k's own sectors count as free); 0xFF: none */
+/* the smallest run of free sectors that holds ns (the entry k's own sectors count as free; the lowest one when several are as small): the big
+ * runs stay whole for the big sounds; 0xFF: none */
 static uint32_t usr_alloc(uint32_t k, uint32_t ns)
 {
     uint8_t used[USR_NS];
-    uint32_t e, i, run = 0;
+    uint32_t e, i, run = 0, best = 0xFFu, best_run = 0xFFFFu;
     for (i = 0; i < USR_NS; i++) used[i] = 0;
     for (e = 0; e < NUSR; e++)
         if (e != k)
             for (i = 0; i < usr_ns[e]; i++) used[usr_sec[e] + i] = 1;
-    for (i = 0; i < USR_NS; i++) {
-        run = used[i] ? 0u : run + 1u;
-        if (run == ns)
-            return i + 1u - ns;
+    for (i = 0; i <= USR_NS; i++) {
+        if (i < USR_NS && !used[i]) { run++; continue; }
+        if (run >= ns && run < best_run) { best_run = run; best = i - run; }
+        run = 0;
     }
-    return 0xFFu;
+    return best;
 }
 
 static void usr_boot(void)                      /* at start: the entries (their headers; no directory) */
@@ -143,8 +145,8 @@ static void usr_boot(void)                      /* at start: the entries (their 
         if (!kw_read(at, &h, sizeof h) && h.magic == USR_MAGIC) {
             if (h.rsv[0]) {
                 ns = h.rsv[0];
-                id = h.rsv[1] - 1u;
-                ok = h.rsv[1] >= 1u && h.rsv[1] <= NUSR;
+                id = (h.rsv[1] & 0xFFu) - 1u;
+                ok = (h.rsv[1] & 0xFFu) >= 1u && (h.rsv[1] & 0xFFu) <= NUSR;
             } else
                 ok = s % USR_LEGACY_NS == 0u && id < NUSR;
             ok = ok && ns <= USR_NS - s && !usr_ns[id] && usr_check(at, ns, &h);
@@ -219,7 +221,7 @@ static void kw_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
         r[13] = USR_NS;
         r[14] = (uint8_t)USR_NS;
         for (i = 0; i < NUSR; i++) r[14] = (uint8_t)(r[14] - usr_ns[i]);
-        r[15] = 2;                              /* the protocol: 2 (entries of any size) */
+        r[15] = 3;                              /* the protocol: 3 (entries of any size; the mode a sound was sent for) */
         kw_reply(cmd, r, 16);
         return;
     }
@@ -272,7 +274,7 @@ static void kw_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
         memcpy(&h, a + 1, sizeof h);
         h.name[11] = 0;
         h.rsv[0] = kw_ns;                       /* where it lies is the firmware's to say */
-        h.rsv[1] = k + 1u;
+        h.rsv[1] = (k + 1u) | ((h.rsv[1] >> 8 & 3u) <= 2u ? (h.rsv[1] >> 8 & 3u) << 8 : 0u);   /* (the mode flag is the computer's) */
         base = USR_AT + (uint32_t)kw_sec * USR_SEC;
         if (h.len > kw_next || !usr_check(base, kw_ns, &h)) { r[0] = KW_ECRC; kw_end_session(); break; }
         if (kw_prog(base, (const uint8_t *)&h, sizeof h) || kw_read(base, &back, sizeof back) ||

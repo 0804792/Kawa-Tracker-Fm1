@@ -58,7 +58,7 @@ function cCrc(u8) {                                    // zlib's CRC-32, bit by 
 
 class MockFm1 {
     constructor(o = {}) {
-        this.o = Object.assign({ version: "0.4", playing: false, nusr: NUSR, capReported: USR_CAP, proto: 2, faults: {}, silentToKawa: false,
+        this.o = Object.assign({ version: "0.4", playing: false, nusr: NUSR, capReported: USR_CAP, proto: 3, faults: {}, silentToKawa: false,
                                  infoMagic: "KAWA", chunk: 0, noise: false }, o);
         this.flash = new Uint8Array(USR_NS * USR_SEC).fill(0xFF);      // [USR_AT .. STORE_HI) the sample area, NOR
         this.ms = 0;                                    // fm1_ms (tick() moves it)
@@ -109,15 +109,16 @@ class MockFm1 {
         if (h.magic !== USR_MAGIC || h.len < 64 || h.len > usrCapn(ns) || h.rate < USR_RATE_MIN || h.rate > USR_RATE_MAX) return false;
         return cCrc(this.flash.subarray(at + USR_DATA, at + USR_DATA + h.len)) === h.crc;
     }
-    usrAlloc(k, ns) {                                   // the first run of ns free sectors (k's own count as free); 0xFF: none
+    usrAlloc(k, ns) {                                   // the smallest run of free sectors that holds ns (k's own count as free; the lowest of equals); 0xFF: none
         const used = new Array(USR_NS).fill(0);
         for (let e = 0; e < NUSR; e++) if (e !== k) for (let i = 0; i < this.usrNs[e]; i++) used[this.usrSec[e] + i] = 1;
-        let run = 0;
-        for (let i = 0; i < USR_NS; i++) {
-            run = used[i] ? 0 : run + 1;
-            if (run === ns) return i + 1 - ns;
+        let run = 0, best = 0xFF, bestRun = 0xFFFF;
+        for (let i = 0; i <= USR_NS; i++) {
+            if (i < USR_NS && !used[i]) { run++; continue; }
+            if (run >= ns && run < bestRun) { bestRun = run; best = i - run; }
+            run = 0;
         }
-        return 0xFF;
+        return best;
     }
     boot() {                                            // usr_boot: the entries (their headers; no directory)
         this.usrData = new Array(NUSR).fill(null);
@@ -129,7 +130,7 @@ class MockFm1 {
             const at = s * USR_SEC, h = this.hdrOf(this.kwRead(at, HDR));
             let ns = USR_LEGACY_NS, id = Math.floor(s / USR_LEGACY_NS), ok = false;
             if (h.magic === USR_MAGIC) {
-                if (h.rsv0) { ns = h.rsv0; id = h.rsv1 - 1; ok = h.rsv1 >= 1 && h.rsv1 <= NUSR; }
+                if (h.rsv0) { ns = h.rsv0; id = (h.rsv1 & 0xFF) - 1; ok = (h.rsv1 & 0xFF) >= 1 && (h.rsv1 & 0xFF) <= NUSR; }
                 else ok = s % USR_LEGACY_NS === 0 && id < NUSR;
                 ok = ok && ns <= USR_NS - s && !this.usrNs[id] && this.usrCheck(at, ns, h);
             }
@@ -222,7 +223,7 @@ class MockFm1 {
             const h = this.hdrOf(Uint8Array.from(a.subarray(1, 37)));
             h.name[11] = 0; h.raw.set(h.name, 12);
             const dvh = new DataView(h.raw.buffer, h.raw.byteOffset, h.raw.byteLength);
-            dvh.setUint32(28, this.kwNs, true); dvh.setUint32(32, k + 1, true);   // where it lies is the firmware's to say
+            dvh.setUint32(28, this.kwNs, true); dvh.setUint32(32, (k + 1) | ((h.rsv1 >>> 8 & 3) <= 2 ? (h.rsv1 >>> 8 & 3) << 8 : 0), true);   // where it lies is the firmware's to say
             const hh = this.hdrOf(h.raw), base = this.kwSec * USR_SEC;
             if (hh.len > this.next || !this.usrCheck(base, this.kwNs, hh)) { rc(ECRC, "END header/CRC"); this.endSession(); break; }
             const back = this.kwProg(base, h.raw);

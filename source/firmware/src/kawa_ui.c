@@ -2590,6 +2590,8 @@ static void param_turn(uint32_t t, uint32_t k, int32_t d)
     undo_push_snd(t, 1);
     prj.snd[t].p[k] = (int8_t)nv;
     if (k <= P_S7) sound_build(t);
+    if (k == P_SRC && ENG(t) == E_SAMPLE && nv < (int32_t)NUSR && usr_data[nv] && USR_MODE(nv))   /* a sound sent for chopping or for notes: the track's MODE follows */
+        prj.snd[t].p[P_SMODE] = (int8_t)(USR_MODE(nv) == 1u ? 0 : 1);
     if (k == P_SRC || k == P_SMODE) brush_note[t] = lane_base(t);
     if (k == P_FMPAT && ENG(t) == E_FM) { fm_patch_load(t); sound_build(t); }
     touched();

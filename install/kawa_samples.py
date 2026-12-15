@@ -29,7 +29,7 @@ CMD = {"INFO": 1, "BEGIN": 2, "WRITE": 3, "END": 4, "ERASE": 5, "LIST": 6}
 RC = {0: "ok", 1: "bad arguments", 2: "busy: stop KAWA first", 3: "flash error", 4: "CRC mismatch",
       5: "out of order / no session", 6: "no room"}
 RATE_MIN, RATE_MAX = 2000, 48000                # kawa_core.c USR_RATE_MIN / USR_RATE_MAX
-PROTO = 2
+PROTO = 3
 CAP = 0x9000 - 0x100
 MAGIC = 0x504D534B
 

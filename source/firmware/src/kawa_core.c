@@ -223,6 +223,9 @@ typedef struct {
     char name[12];
     uint32_t crc, rsv[2];                       /* crc: CRC-32 (zlib's) of the len bytes of sound */
 } usr_hdr_t;
+/* rsv[1]: the entry's number + 1 in its low byte (the firmware's), and in the next two bits the mode the sound was sent for
+ * (protocol 3: 1 chop, 2 notes, 0 none: the computer's, kept as it came). A SOURCE choice sets the track's MODE from it. */
+#define USR_MODE(k) ((usr_hdr[k].rsv[1] >> 8) & 3u)
 static usr_hdr_t usr_hdr[NUSR];                 /* main: read at boot and after an import */
 static const uint8_t *volatile usr_data[NUSR];  /* main: where each slot's sound is (0: empty) */
 static volatile uint8_t smp_kill;               /* main -> ISR: stop every sample voice (a slot is rewritten) */

@@ -35,7 +35,8 @@ const CAP_MAX = USR_NS * 0x1000 - USR_DATA;           // 151296 B: with protocol
 const MAGIC = 0x504D534B;                             // "KSMP" (usr_hdr_t.magic)
 const RATE = 22050, RATES = [22050, 11025];           // the usual ones (the page's presets)
 const RATE_MIN = 2000, RATE_MAX = 48000;              // kawa_core.c USR_RATE_MIN / USR_RATE_MAX: what the firmware accepts
-const USR_SEC = 0x1000, PROTO = 2;
+const USR_SEC = 0x1000, PROTO = 3;                  // protocol 3: the header may say what the sound was sent for (MODE)
+const MODE = { NONE: 0, CHOP: 1, NOTES: 2 };
 const validRate = r => Number.isInteger(r) && r >= RATE_MIN && r <= RATE_MAX;
 const sectorsFor = len => Math.ceil((len + USR_DATA) / USR_SEC);   // sectors an entry of this length takes
 const NSLOTS = 16, NAME_MAX = 11, PACKET = 256, MIN_LEN = 64, HEADER_LEN = 36;
@@ -210,16 +211,17 @@ function headerName(name) {
     }
     return out;
 }
-function header(data, rate, name) {                   // usr_hdr_t: magic, len, rate, name[12], crc, rsv[2] (36 B, LE)
+function header(data, rate, name, mode) {                   // usr_hdr_t: magic, len, rate, name[12], crc, rsv[2] (36 B, LE)
     const h = new Uint8Array(HEADER_LEN), dv = new DataView(h.buffer);
     dv.setUint32(0, MAGIC, true);
     dv.setUint32(4, data.length, true);
     dv.setUint32(8, rate, true);
     h.set(headerName(name), 12);
     dv.setUint32(24, crc32(data), true);
-    return h;                                         // (rsv[2] stay 0)
+    if (mode === MODE.CHOP || mode === MODE.NOTES) dv.setUint32(32, mode << 8, true);   // rsv[1], bits 8-9: the mode it was sent for (the firmware keeps them)
+    return h;                                         // (the rest of rsv[2]: the firmware's)
 }
-function uploadFrames(slot, data, rate, name) {       // BEGIN, WRITE x n, END: kawa_samples.py upload_frames()
+function uploadFrames(slot, data, rate, name, mode) {       // BEGIN, WRITE x n, END: kawa_samples.py upload_frames()
     const out = [{ name: "BEGIN", off: 0, frame: frame(CMD.BEGIN, [slot, sectorsFor(data.length)]) }];
     for (let off = 0; off < data.length; off += PACKET) {
         const chunk = data.subarray(off, Math.min(data.length, off + PACKET));
@@ -228,7 +230,7 @@ function uploadFrames(slot, data, rate, name) {       // BEGIN, WRITE x n, END: 
         args.set(chunk, 4);
         out.push({ name: "WRITE", off, frame: frame(CMD.WRITE, args) });
     }
-    const h = header(data, rate, name), a = new Uint8Array(1 + h.length);
+    const h = header(data, rate, name, mode), a = new Uint8Array(1 + h.length);
     a[0] = slot;
     a.set(h, 1);
     out.push({ name: "END", off: data.length, frame: frame(CMD.END, a) });
@@ -641,7 +643,7 @@ class Fm1 {
                     count();
                     if (o.onProgress) o.onProgress(off + chunk.length, n);
                 }
-                const h = header(data, rate, name), a = new Uint8Array(1 + h.length);
+                const h = header(data, rate, name, o.mode), a = new Uint8Array(1 + h.length);
                 a[0] = slot;
                 a.set(h, 1);
                 if (o.signal && o.signal.aborted) throw new KawaError("cancelled");
@@ -715,7 +717,7 @@ async function sendAll(fm1, jobs, hooks) {
         if (h.start) h.start(i, j);
         try {
             const r = await fm1.send(j.slot, j.data, j.rate, j.name, {
-                signal: h.signal, onProgress: (s, t) => { if (h.progress) h.progress(i, s, t); } });
+                mode: j.mode, signal: h.signal, onProgress: (s, t) => { if (h.progress) h.progress(i, s, t); } });
             results.push({ ok: true, job: j, result: r });
             if (h.done) h.done(i, r);
         } catch (e) {
@@ -728,7 +730,7 @@ async function sendAll(fm1, jobs, hooks) {
 }
 
 return {
-    USR_SIZE, USR_DATA, USR_SEC, CAP, CAP_MAX, NSECTORS: USR_NS, MAGIC, RATE, RATES, RATE_MIN, RATE_MAX, PROTO, sectorsFor, validRate, NSLOTS, NAME_MAX, PACKET, MIN_LEN, HEADER_LEN, SILENCE, PEAK, FADE,
+    USR_SIZE, USR_DATA, USR_SEC, CAP, CAP_MAX, NSECTORS: USR_NS, MAGIC, RATE, RATES, RATE_MIN, RATE_MAX, PROTO, MODE, sectorsFor, validRate, NSLOTS, NAME_MAX, PACKET, MIN_LEN, HEADER_LEN, SILENCE, PEAK, FADE,
     CMD, CMD_NAME, RC, DELAY, PORT_RE, KawaError, ULAW,
     pack7, unpack7, frame, parseReply, crc32, headerName, header, uploadFrames, validateUpload,
     mulawByte, mulawToFloat, fromChannels, readWav, decodeWithBrowser, prepare, assertSendable, cleanName, nameFromFile,

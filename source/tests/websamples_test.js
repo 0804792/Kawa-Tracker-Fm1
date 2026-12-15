@@ -564,7 +564,7 @@ test("success: INFO, BEGIN, 143 WRITEs, END; the sound is in the slot, the frame
     const data = K.prepare(K.fromChannels([tone(44100, 3, 330, 0.7, 0.3)], 44100)).data;   // cut to the whole slot
     assert.equal(data.length, K.CAP);
     await withFm1({}, async (fm1, b) => {
-        assert.deepEqual(fm1.info, { version: "0.4", slots: 16, cap: K.CAP, sectors: 37, free: 37, proto: 2 });
+        assert.deepEqual(fm1.info, { version: "0.4", slots: 16, cap: K.CAP, sectors: 37, free: 37, proto: 3 });
         const empty = await fm1.list();
         assert.equal(empty.length, 16);
         assert.deepEqual(empty.slice(0, 4).map(s => s.used), [false, false, false, false]);
@@ -1051,7 +1051,7 @@ function buildHost() {
 /* frames: [{t, frame}], runs the firmware, returns its replies in order: [{t, cmd, body}] */
 function runHost(frames, end) {
     const bin = buildHost(), script = path.join(hostDir, "s.txt");
-    fs.writeFileSync(script, frames.map(f => `${f.t} sysex ${hex(f.frame).toUpperCase()}`).join("\n") + `\n${end} end\n`);
+    fs.writeFileSync(script, frames.map(f => f.what ? `${f.t} ${f.what}` : `${f.t} sysex ${hex(f.frame).toUpperCase()}`).join("\n") + `\n${end} end\n`);
     const r = cp.spawnSync(bin, [path.join(hostDir, "out"), script], { encoding: "utf8", maxBuffer: 1 << 28 });
     assert.equal(r.status, 0, "the simulator failed: " + r.stderr);
     const out = [];
@@ -1081,6 +1081,37 @@ test("the REAL firmware (kawa.c on the host): the page's frames are accepted, th
     const l = K.parseList(rep[rep.length - 1].body, 4);
     assert.deepEqual(l.map(s => s.used), [false, false, true, false]);
     assert.deepEqual({ rate: l[2].rate, len: l[2].len, name: l[2].name }, { rate: 22050, len: K.CAP, name: "REAL FW 1" });
+});
+
+test("the REAL firmware: the mode a sound was sent for is kept, and the entries are found again after a restart", () => {
+    const a = K.prepare(K.fromChannels([tone(22050, 0.3, 440, 0.7, 0.3)], 22050)).data, b = K.prepare(K.fromChannels([tone(22050, 0.5, 330, 0.7, 0.3)], 22050)).data;
+    const fa = K.uploadFrames(3, a, 22050, "CHOPPY", K.MODE.CHOP), fb = K.uploadFrames(1, b, 22050, "KEYS", K.MODE.NOTES);
+    const rep = runHost([...sched(fa.map(f => f.frame)), ...sched(fb.map(f => f.frame), 600), { t: 1500, what: "rescan" }, { t: 1600, frame: K.frame("LIST") }], 1800);
+    rep.slice(0, fa.length + fb.length).forEach((r, i) => assert.equal(r.body[0], 0, `frame ${i}: the firmware answered ${r.body[0]}`));
+    const l = K.parseList(rep[rep.length - 1].body, 4);
+    assert.deepEqual(l.map(s => s.used), [false, true, false, true], "both found again, in their own slots");
+    assert.deepEqual([l[1].name, l[3].name], ["KEYS", "CHOPPY"]);
+    assert.equal(K.header(a, 22050, "X", K.MODE.CHOP)[33], 1);
+    assert.equal(K.header(a, 22050, "X", K.MODE.NOTES)[33], 2);
+    assert.equal(K.header(a, 22050, "X")[33], 0, "no mode: nothing set");
+});
+
+test("the smallest hole that holds a sound is used (the mock as the firmware), the mode flag survives the mock", async () => {
+    const mk = n => K.prepare(K.fromChannels([tone(22050, n, 440, 0.7, 0)], 22050), { rate: 22050 }).data;
+    const sec = n => new Uint8Array(n * 4096 - 256).fill(0x80);         // n sectors exactly
+    await withFm1({}, async fm1 => {
+        await fm1.send(0, sec(3), 22050, "A");                          // sectors 0-2
+        await fm1.send(1, sec(1), 22050, "B");                          // 3
+        await fm1.send(2, sec(2), 22050, "C");                          // 4-5
+        await fm1.send(3, sec(1), 22050, "D");                          // 6
+        await fm1.erase(0);
+        await fm1.erase(2);                                             // holes: 0-2 (3 long), 4-5 (2 long), then 7 on
+        await fm1.send(4, sec(2), 22050, "E", { mode: K.MODE.NOTES });
+        const l = await fm1.list();
+        assert.equal(l[4].sector, 4, "a hole of two for a sound of two (the first hole that fits would be at 0)");
+        assert.equal(l[4].sectors, 2);
+    });
+    assert.ok(mk);
 });
 
 test("the REAL firmware: a damaged byte -> CRC mismatch and an empty slot; a WRITE out of order -> refused; a short last chunk", () => {
