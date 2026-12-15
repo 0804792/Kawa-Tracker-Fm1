@@ -477,6 +477,56 @@ test("Cancel stops the transfer between two frames; the slot stays empty; a batc
     await ctx.close();
 });
 
+test("sixteen sounds fit on the page; the memory counter follows, goes red when they do not fit, and Send waits", async () => {
+    const { ctx, page } = await open();
+    const small = wav(8000, [tone(8000, 0.3, 500, 0.7, 4)]);
+    await files(page, Array.from({ length: 17 }, (_, i) => ["s" + (i + 1) + ".wav", small]));
+    await settled(page, 16);
+    assert.equal(await page.locator(".item").count(), 16, "sixteen, the seventeenth is left out");
+    assert.match(await page.locator("#summary").innerText(), /1 file\(s\) not added/);
+    assert.match(await page.locator("#memtext").innerText(), /Sample memory: \d+ of 37 sectors/);
+    assert.equal(await page.locator("#memtext.over").count(), 0);
+    assert.equal(await page.locator("#send").isDisabled(), false);
+    await page.close();
+    const q = await open();
+    const long = wav(44100, [tone(44100, 4, 220, 0.7, 4)]);         // 4 s at 44.1 kHz: cut to the slot size, 9 sectors each
+    await files(q.page, Array.from({ length: 5 }, (_, i) => ["l" + i + ".wav", long]));
+    await settled(q.page, 5);
+    await q.page.waitForFunction(() => /Too much/.test(document.getElementById("memtext").textContent));
+    assert.equal(await q.page.locator("#memtext.over").count(), 1);
+    assert.equal(await q.page.locator("#send").isDisabled(), true);
+    assert.match(await q.page.locator("#why").innerText(), /do not fit/);
+    await q.ctx.close();
+    await ctx.close();
+});
+
+test("Tidy slots closes the gaps after a question; Erase all samples empties the FM-1 after a question", async () => {
+    const { ctx, page } = await open();
+    await files(page, [["a.wav", F.kick], ["b.wav", F.snare], ["c.wav", F.hat]]);
+    await settled(page, 3);
+    await page.locator(".item").nth(0).locator("select.slot").selectOption("2");     // a to MY 3, c (was MY 3) swaps to MY 1
+    await page.locator(".item").nth(1).locator("select.slot").selectOption("6");     // b to MY 7: gaps
+    await page.locator("#tidy").click();
+    await page.waitForSelector("dialog[open]");
+    assert.match(await page.locator("dialog").innerText(), /stores slot numbers/);
+    await page.locator("#confirm-yes").click();
+    const slots = await page.evaluate(() => window.__kawaSamples.items.map(i => i.slot));
+    assert.deepEqual(slots.slice().sort((a, b) => a - b), [0, 1, 2], "no gaps");
+    await page.locator("#send").click();
+    await page.waitForFunction(() => /^Done: 3 sounds sent/.test(document.getElementById("summary").textContent), null, { timeout: 15000 });
+    assert.equal(await page.locator("#eraseall").isDisabled(), false);
+    await page.locator("#eraseall").click();
+    await page.waitForSelector("dialog[open]");
+    assert.match(await page.locator("dialog").innerText(), /Erase all 3 samples/);
+    await page.locator("#confirm-no").click();
+    assert.ok(await devName(page, 0));
+    await page.locator("#eraseall").click();
+    await page.waitForSelector("dialog[open]");
+    await page.locator("#confirm-yes").click();
+    await page.waitForFunction(() => !window.__dev.usrData[0] && !window.__dev.usrData[1] && !window.__dev.usrData[2]);
+    await ctx.close();
+});
+
 test("Erase empties a slot after a question; the tiles follow", async () => {
     const { ctx, page } = await open();
     await files(page, [["kick.wav", F.kick]]);

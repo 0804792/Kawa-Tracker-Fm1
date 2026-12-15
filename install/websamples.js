@@ -728,7 +728,7 @@ async function sendAll(fm1, jobs, hooks) {
 }
 
 return {
-    USR_SIZE, USR_DATA, USR_SEC, CAP, CAP_MAX, MAGIC, RATE, RATES, RATE_MIN, RATE_MAX, PROTO, sectorsFor, validRate, NSLOTS, NAME_MAX, PACKET, MIN_LEN, HEADER_LEN, SILENCE, PEAK, FADE,
+    USR_SIZE, USR_DATA, USR_SEC, CAP, CAP_MAX, NSECTORS: USR_NS, MAGIC, RATE, RATES, RATE_MIN, RATE_MAX, PROTO, sectorsFor, validRate, NSLOTS, NAME_MAX, PACKET, MIN_LEN, HEADER_LEN, SILENCE, PEAK, FADE,
     CMD, CMD_NAME, RC, DELAY, PORT_RE, KawaError, ULAW,
     pack7, unpack7, frame, parseReply, crc32, headerName, header, uploadFrames, validateUpload,
     mulawByte, mulawToFloat, fromChannels, readWav, decodeWithBrowser, prepare, assertSendable, cleanName, nameFromFile,

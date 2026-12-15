@@ -87,6 +87,13 @@ label.chk { display: flex; align-items: center; gap: .5rem; }
 .dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
 
 /* the 16 entries of the FM-1 */
+.mem { margin: 1rem 0 0; display: grid; gap: .35rem; }
+.memtext { font-size: .95rem; }
+.memtext.over { color: var(--pink); font-weight: 700; }
+.membar { display: flex; height: 12px; border-radius: 6px; background: #150e2a; border: 1px solid var(--rule); overflow: hidden; }
+.membar i { display: block; height: 100%; }
+.membar i.u { background: #6a58b8; }
+.membar i.n { background: var(--pink); }
 .slots { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .slot { background: #150e2a; border: 1px solid var(--rule); border-radius: 12px; padding: 10px 12px; display: grid; gap: .2rem; align-content: start; min-height: 6.6rem; }
 .slot .sid { font: 700 .8rem/1 var(--mono); color: var(--gold); letter-spacing: .08em; }
@@ -211,9 +218,11 @@ body.dragging .overlay { display: grid; }
   <div class="row">
     <button type="button" id="connect">Connect to my FM-1</button>
     <button type="button" id="refresh" disabled>Read the slots again</button>
+    <button type="button" id="eraseall" class="danger" disabled>Erase all samples</button>
   </div>
   <p class="status" id="devstatus" role="status" aria-live="polite"><span class="dot"></span><span id="devtext">Not connected. You can prepare your sounds first and connect when you send.</span></p>
   <div id="devmsg" class="msg err" role="alert" hidden></div>
+  <div class="mem" id="mem" role="status" aria-live="polite"><div class="memtext" id="memtext"></div><div class="membar" aria-hidden="true"><i class="u" id="memused"></i><i class="n" id="memnew"></i></div></div>
   <ol class="slots" id="slots" aria-label="The sample entries of the FM-1"></ol>
   <details class="ports" id="ports">
     <summary>The FM-1 is not found? Choose its MIDI ports</summary>
@@ -234,6 +243,7 @@ body.dragging .overlay { display: grid; }
     <input class="vh" id="file" type="file" multiple accept="audio/*,.wav,.wave,.mp3,.ogg,.oga,.opus,.flac,.aif,.aiff,.m4a,.aac,.webm">
   </label>
   <ul class="items" id="items" aria-label="Your sounds"></ul>
+  <div class="row"><button type="button" id="tidy" class="small" disabled>Tidy slots</button><span class="note">Moves your sounds into MY 1, MY 2, ... with no gaps, in their present order.</span></div>
 </section>
 
 <section class="card" id="sendcard" aria-labelledby="send-h">
@@ -286,7 +296,7 @@ const K = window.KawaSamples;
 const $ = id => document.getElementById(id);
 if (!K) { $("fatal").hidden = false; return; }
 
-const MAX_ITEMS = 12, MAX_BYTES = 150 * 1024 * 1024;
+const MAX_ITEMS = K.NSLOTS, MAX_BYTES = 150 * 1024 * 1024;
 const NAME_OK = /[^A-Z0-9 _\-.!+#]/g;
 let items = [], nextId = 1, dev = null, access = null, sending = false, ctl = null, ctx = null, playing = null;
 
@@ -327,7 +337,34 @@ function ask(title, build, yes, no) {
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
 // ---------------------------------------------------------------- the FM-1
+// the sample area: sectors of 4 KB; an entry takes the whole sectors it needs (first fit, so a free total does not promise one run)
+function memPlan() {
+    const total = dev && dev.fm1.info.sectors ? Math.min(dev.fm1.info.sectors, K.NSECTORS) : K.NSECTORS;
+    const jobs = jobsToSend(), replaced = new Set(jobs.map(i => i.slot));
+    let used = 0, usedAll = 0, need = 0;
+    if (dev && dev.slots) dev.slots.forEach((st, k) => {
+        if (!st || !st.used) return;
+        const n = st.sectors || K.sectorsFor(st.len || 0);
+        usedAll += n;
+        if (!replaced.has(k)) used += n;
+    });
+    jobs.forEach(i => { need += K.sectorsFor(i.prep.data.length); });
+    return { total, used, need, usedAll, jobs: jobs.length, over: used + need > total };
+}
+function renderMem() {
+    const m = memPlan(), kb = n => Math.round(n * 4096 / 1024);
+    const txt = $("memtext");
+    let t = "Sample memory: ";
+    if (!dev || !dev.slots) t += (m.need ? m.need + " of " + m.total + " sectors (" + kb(m.need) + " of " + kb(m.total) + " KB) for the sounds below" : m.total + " sectors (" + kb(m.total) + " KB) on the FM-1");
+    else t += (m.used + m.need) + " of " + m.total + " sectors (" + kb(m.used + m.need) + " of " + kb(m.total) + " KB)" + (m.need ? ", with the sounds below" : "") + ".";
+    if (m.over) t += " Too much: remove a sound or use a lower sample rate.";
+    txt.textContent = t;
+    txt.classList.toggle("over", m.over);
+    $("memused").style.width = Math.min(100, 100 * m.used / m.total) + "%";
+    $("memnew").style.width = Math.min(100 - Math.min(100, 100 * m.used / m.total), 100 * m.need / m.total) + "%";
+}
 function renderSlots() {
+    renderMem();
     const ol = $("slots");
     ol.textContent = "";
     const lim = limits();
@@ -439,6 +476,41 @@ async function eraseSlot(k) {
         await readSlots();
     } catch (e) { say($("devmsg"), e.message, "err"); }
 }
+async function eraseAll() {
+    if (sending || !dev || !dev.slots) return;
+    const used = dev.slots.map((st, k) => (st && st.used ? k : -1)).filter(k => k >= 0);
+    if (!used.length) return;
+    const yes = await ask("Erase all " + used.length + " samples on the FM-1?", b => {
+        b.appendChild(el("p", "", "Every sound in MY 1 to MY 16 is removed from the FM-1 for good. Saved songs that use them will be silent."));
+        b.appendChild(el("p", "strong", "Press PLAY on the FM-1 first if it is playing."));
+    }, "Erase all", "Keep them");
+    if (!yes) return;
+    say($("devmsg"), "");
+    try {
+        for (const k of used) await dev.fm1.erase(k);
+        await readSlots();
+    } catch (e) { say($("devmsg"), e.message, "err"); try { await readSlots(); } catch (e2) { /* shown above */ } }
+    renderAll();
+}
+async function tidy() {
+    if (sending) return;
+    const list = items.filter(i => i.slot >= 0).sort((a, b) => a.slot - b.slot);
+    if (!list.length) return;
+    const moves = list.filter((i, n) => i.slot !== n);
+    if (!moves.length) { say($("summary"), "The sounds are already in MY 1 to MY " + list.length + ".", "keep"); return; }
+    const yes = await ask("Move your sounds into the first slots?", b => {
+        const ul = el("ul");
+        moves.forEach(i => ul.appendChild(el("li", "", (K.cleanName(i.name) || "SAMPLE") + ": " + slotLabel(i.slot) + " becomes " + slotLabel(list.indexOf(i)))));
+        b.appendChild(ul);
+        b.appendChild(el("p", "strong", "A song stores slot numbers, not sounds: a song that plays MY 5 will play whatever is in MY 5 after the next Send."));
+        b.appendChild(el("p", "", "Sounds already on the FM-1 are not moved. To store a clean set, erase all samples first, then Send."));
+    }, "Move them", "Cancel");
+    if (!yes) return;
+    list.forEach((i, n) => { i.slot = n; changed(i); });
+    renderAll();
+}
+$("eraseall").onclick = eraseAll;
+$("tidy").onclick = tidy;
 $("connect").onclick = connect;
 $("refresh").onclick = async () => {
     if (!dev || sending) return;
@@ -689,9 +761,12 @@ function jobsToSend() { return items.filter(i => i.slot >= 0 && (i.state === "re
 function renderControls() {
     const jobs = jobsToSend(), bad = items.filter(i => i.state === "error" && i.slot >= 0);
     const noMidi = typeof navigator.requestMIDIAccess !== "function";
-    $("send").disabled = sending || noMidi || !jobs.length;
+    $("send").disabled = sending || noMidi || !jobs.length || memPlan().over;
     $("connect").disabled = sending || noMidi;
     $("refresh").disabled = sending || !dev;
+    $("eraseall").disabled = sending || !dev || !(dev.slots && dev.slots.some(st => st && st.used));
+    $("tidy").disabled = sending || !items.some(i => i.slot >= 0);
+    renderMem();
     $("file").disabled = sending;
     let why = "";
     if (sending) why = "";
@@ -699,6 +774,7 @@ function renderControls() {
     else if (!items.length) why = "Add a sound first (step 2).";
     else if (items.some(i => i.state === "loading")) why = "Reading your files…";
     else if (!jobs.length) why = bad.length ? "The sounds marked in red cannot be sent: remove them, or add other ones." : "Nothing to send: every sound is sent, or set to Don't send.";
+    else if (memPlan().over) why = "The sounds do not fit in the sample memory (see step 1): remove one, or use a lower sample rate.";
     else why = jobs.length + (jobs.length === 1 ? " sound" : " sounds") + " to send: " + jobs.slice().sort((a, b) => a.slot - b.slot).map(i => (K.cleanName(i.name) || "SAMPLE") + " into " + slotLabel(i.slot)).join(", ") + ". KAWA must be stopped.";
     $("why").textContent = why;
     $("cancel").hidden = !sending;
