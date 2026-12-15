@@ -368,6 +368,12 @@ int main(void)
         CHECK(g_font == FN_8BIT, "9. the font chosen did not come back (%u)", g_font);
         printf("9. settings: 0.2's keep FR and the theme, font DOUCE; new: EN, DOUCE; a choice is kept\n");
     }
+    /* the SLICE engine's first sound chops (the markers and the slice keys), the SAMPLER's plays the notes */
+    prj_new();
+    sound_preset(2, preset_first(E_SAMPLE));
+    CHECK(prj.snd[2].engine == E_SAMPLE && note_mode(2) == NM_SLICE, "SLICE: its first sound is not in slice mode (mode %d)", prj.snd[2].p[P_SMODE]);
+    sound_preset(2, preset_first(E_SAMPLER));
+    CHECK(note_mode(2) == NM_NOTE, "SAMPLER: its first sound is not in note mode");
     if (fails) { printf("features_test: %d failures\n", fails); return 1; }
     printf("features_test: passed\n");
     return 0;
