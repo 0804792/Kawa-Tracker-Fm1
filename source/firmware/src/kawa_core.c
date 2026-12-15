@@ -58,7 +58,7 @@ typedef struct {
     uint8_t len, on, pad[2];                    /* len 1..16 */
 } groove_t;
 #define PRJ_MAGIC 0x4157414Bu                   /* "KAWA" */
-#define PRJ_VERSION 6u
+#define PRJ_VERSION 7u
 typedef struct {
     uint32_t magic, version;
     char name[16];

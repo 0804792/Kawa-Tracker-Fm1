@@ -13,13 +13,14 @@ static const char *const LANG_CODE[LANG_N] = {"FR", "EN", "ES"};
 #define SRC_N (NUSR + PRE_N)                  /* the sources: the entries (MY 1 ..), then the presets (kawa_presets.h) */
 #define NUSR 16u                               /* the user samples, entries of any size (kawa_sysex.c) */
 #define NTRK 6u                                /* six tracks: the FM-1's audio interrupt keeps a wide margin */
-enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_SAMPLER, E_N };
-#define IS_SMP(e) ((e) == E_SAMPLE || (e) == E_SAMPLER)   /* both sample engines (E_SAMPLER: notes only) */
-static const char *const ENGINE_NAMES[LANG_N][E_N] = {{"CARRE", "ONDE", "BRUIT", "FM", "KIT", "COUPE", "SAMPLE"},
-                                                      {"PULSE", "WAVE", "NOISE", "FM", "KIT", "SLICE", "SAMPLE"},
-                                                      {"PULSO", "ONDA", "RUIDO", "FM", "KIT", "CORTE", "SAMPLE"}};
+enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_N };
+#define E_SAMPLER_V6 6u                         /* formats 4 to 6: the notes-only sample engine; it is the SAMPLE engine, MODE NOTES, now */
+#define IS_SMP(e) ((e) == E_SAMPLE)
+static const char *const ENGINE_NAMES[LANG_N][E_N] = {{"CARRE", "ONDE", "BRUIT", "FM", "KIT", "ECHANT"},
+                                                      {"PULSE", "WAVE", "NOISE", "FM", "KIT", "SAMPLE"},
+                                                      {"PULSO", "ONDA", "RUIDO", "FM", "KIT", "SAMPLE"}};
 #define ENGINE_NAME ENGINE_NAMES[lang]
-static const uint8_t ENGINE_ICON[E_N] = {ICO_PULSE, ICO_WAVE, ICO_NOISE, ICO_FM, ICO_KIT, ICO_SAMPLE, ICO_SAMPLE};
+static const uint8_t ENGINE_ICON[E_N] = {ICO_PULSE, ICO_WAVE, ICO_NOISE, ICO_FM, ICO_KIT, ICO_SAMPLE};
 
 /* ---- themes (OPTIONS, KNOB 1): the screen's colours. KAWA is the look of 0.1 */
 typedef struct {
@@ -155,14 +156,11 @@ static const pdesc_t PDESC[E_N][NPARAM] = {
      {PDN("DECLIN", "DECAY", "CAIDA"), -8, 8, K_SIGN, 0}, {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0}, PD_NONE, PD_NONE,
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
+    /* the SAMPLE engine (both modes): SOURCE, MODE, TUNE, (REVERSE: the sample edit's), then (PLAY), DRIVE, CRUSH, TONE;
+     * FIT (p[3]) and LENGTH (p[4]) are kept in the song and have no knob yet */
     {{PDN("SOURCE", "SOURCE", "FUENTE"), 0, (int8_t)(SRC_N - 1u), K_SRC, 0}, {PDN("MODE", "MODE", "MODO"), 0, 1, K_LIST, L_SMODE},
      {PDN("ACCORD", "TUNE", "AFINA"), -12, 12, K_SIGN, 0}, PD_NONE,
-     {PDN("DUREE", "LENGTH", "LARGO"), 0, 11, K_LIST, L_DUR}, {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
-     {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0},
-     PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
-    {{PDN("SOURCE", "SOURCE", "FUENTE"), 0, (int8_t)(SRC_N - 1u), K_SRC, 0}, PD_NONE,
-     {PDN("ACCORD", "TUNE", "AFINA"), -12, 12, K_SIGN, 0}, PD_NONE, PD_NONE,
-     {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
+     PD_NONE, {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0},
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
 };
@@ -241,10 +239,10 @@ static const preset_t PRESETS[] = {
     {{"MON SAMPLE 3", "MY SAMPLE 3", "MI SAMPLE 3"}, E_SAMPLE, {2, 0, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
     {{"MON SAMPLE 4", "MY SAMPLE 4", "MI SAMPLE 4"}, E_SAMPLE, {3, 0, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
     PRE_SOUND_ROWS                                  /* the factory presets, one sound each (kawa_presets.h) */
-    {{"ECHANT 1", "SAMPLER 1", "SAMPLER 1"}, E_SAMPLER, {0, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
-    {{"ECHANT 2", "SAMPLER 2", "SAMPLER 2"}, E_SAMPLER, {1, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
-    {{"ECHANT 3", "SAMPLER 3", "SAMPLER 3"}, E_SAMPLER, {2, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
-    {{"ECHANT 4", "SAMPLER 4", "SAMPLER 4"}, E_SAMPLER, {3, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"ECHANT 1", "SAMPLER 1", "SAMPLER 1"}, E_SAMPLE, {0, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"ECHANT 2", "SAMPLER 2", "SAMPLER 2"}, E_SAMPLE, {1, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"ECHANT 3", "SAMPLER 3", "SAMPLER 3"}, E_SAMPLE, {2, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"ECHANT 4", "SAMPLER 4", "SAMPLER 4"}, E_SAMPLE, {3, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
 };
 #define KIT_DEMO 6                              /* the demo's kit (its first knob): SNES */
 #define NPRESET ((uint8_t)(sizeof(PRESETS) / sizeof(PRESETS[0])))

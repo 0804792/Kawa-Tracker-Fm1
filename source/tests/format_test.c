@@ -129,8 +129,8 @@ int main(void)
         uint32_t body = prj_body(PRJ_VERSION), off, c = 0xFFFFFFFFu, h6 = 5u;
         prj_new();
         prj.snd[5].engine = E_SAMPLE;  prj.snd[5].p[P_SRC] = 3;           /* a break (ABYSSE) */
-        prj.snd[4].engine = E_SAMPLER; prj.snd[4].p[P_SRC] = 6 + 2;       /* MY 3 */
-        prj.snd[3].engine = E_SAMPLER; prj.snd[3].p[P_SRC] = 6 + 16 + 1;  /* the preset after the first */
+        prj.snd[4].engine = E_SAMPLER_V6; prj.snd[4].p[P_SRC] = 6 + 2;       /* MY 3 */
+        prj.snd[3].engine = E_SAMPLER_V6; prj.snd[3].p[P_SRC] = 6 + 16 + 1;  /* the preset after the first */
         prj.snd[0].engine = E_PULSE;   prj.snd[0].p[P_SRC] = 3;           /* (another engine's knob: left alone) */
         CHECK(prj_save(2) == 0, "5: the save failed");
         memcpy(fl + 4, &h6, 4);                 /* the header says 5 ... */
@@ -148,6 +148,8 @@ int main(void)
         CHECK(prj.snd[4].p[P_SRC] == 2, "5: MY 3 is source 2 (%d)", prj.snd[4].p[P_SRC]);
         CHECK(prj.snd[3].p[P_SRC] == (int8_t)(NUSR + 1u), "5: a preset moved down by six (%d)", prj.snd[3].p[P_SRC]);
         CHECK(prj.snd[0].p[P_SRC] == 3, "5: a pulse track's knob is left alone (%d)", prj.snd[0].p[P_SRC]);
+        CHECK(prj.snd[4].engine == E_SAMPLE && prj.snd[4].p[P_SMODE] == 1, "5: the old SAMPLER is the SAMPLE engine in NOTES mode (%d,%d)", prj.snd[4].engine, prj.snd[4].p[P_SMODE]);
+        CHECK(prj.snd[5].engine == E_SAMPLE && prj.snd[5].p[P_SMODE] == 0, "5: a SLICE track stays in CHOP mode (%d)", prj.snd[5].p[P_SMODE]);
         printf("5. a format-5 project: breaks and entries renumbered: %s\n", fails ? "NO" : "ok");
     }
     printf("sizes: cell %u B, pattern %u B, project %u B of a %u B slot\n", (unsigned)sizeof(cell_t),

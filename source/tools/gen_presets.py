@@ -106,7 +106,7 @@ def main():
     L.append("static const int16_t BRK_ULAW[256] = {" + ", ".join(map(str, mulaw_table())) + "};   /* what the firmware plays: mu-law to 16 bits */")
     L.append("#define PRE_SOUND_ROWS \\")                                    # one SAMPLER sound a preset, for PRESETS in kawa_data.c
     for i, (name, _, _) in enumerate(sounds):
-        L.append('    {{"%s", "%s", "%s"}, E_SAMPLER, {(int8_t)(NUSR + %du), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}}, \\' % (name, name, name, i))
+        L.append('    {{"%s", "%s", "%s"}, E_SAMPLE, {(int8_t)(NUSR + %du), 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}}, \\' % (name, name, name, i))
     L.append("")
     L.append("static const char *const PRE_NAME[%d] = {%s};" % (max(1, n), ", ".join('"%s"' % s[0] for s in sounds) if n else '""'))
     L.append("static const uint16_t PRE_RATE[%d] = {%s};" % (max(1, n), ", ".join(str(s[1]) for s in sounds) if n else "0"))

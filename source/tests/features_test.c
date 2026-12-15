@@ -374,7 +374,8 @@ int main(void)
     prj_new();
     sound_preset(2, preset_first(E_SAMPLE));
     CHECK(prj.snd[2].engine == E_SAMPLE && note_mode(2) == NM_SLICE, "SLICE: its first sound is not in slice mode (mode %d)", prj.snd[2].p[P_SMODE]);
-    sound_preset(2, preset_first(E_SAMPLER));
+    sound_preset(2, preset_first(E_SAMPLE));
+    prj.snd[2].p[P_SMODE] = 1;
     CHECK(note_mode(2) == NM_NOTE, "SAMPLER: its first sound is not in note mode");
     if (fails) { printf("features_test: %d failures\n", fails); return 1; }
     printf("features_test: passed\n");

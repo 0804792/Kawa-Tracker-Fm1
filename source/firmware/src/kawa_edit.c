@@ -182,7 +182,7 @@ static uint32_t lane_base(uint32_t t)
     case E_WAVE: return 45u;                    /* A2: the bass */
     case E_NOISE: return 96u;
     case E_FM: return 64u;
-    case E_KIT: case E_SAMPLE: case E_SAMPLER: return note_mode(t) == NM_NOTE ? 60u : 1u;
+    case E_KIT: case E_SAMPLE: return note_mode(t) == NM_NOTE ? 60u : 1u;
     default: return 69u;
     }
 }
@@ -325,7 +325,7 @@ static void prj_demo(void)
     prj.scale = 1;
     sound_preset(T2, preset_named(E_FM, 11));   /* KALIMBA */
     sound_preset(T5, preset_named(E_KIT, KIT_DEMO));
-    sound_preset(T6, preset_by_name(E_SAMPLER, "SNARE 1"));
+    sound_preset(T6, preset_by_name(E_SAMPLE, "SNARE 1"));
     prj.snd[T1].p[P_ECHO] = 3;
     prj.snd[T2].p[P_ECHO] = 7;
     prj.snd[T2].p[P_VERB] = 6;
@@ -1007,7 +1007,7 @@ static int slot_valid(uint32_t k, char *name)   /* the slot holds a project: its
     uint32_t h[2], c = 0xFFFFFFFFu, off, body, crc_at;
     uint8_t buf[256];
     uint32_t crc;
-    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 5u && h[1] != 4u))
+    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 6u && h[1] != 5u && h[1] != 4u))
         return 0;
     body = crc_at = prj_body(h[1]);
     for (off = 0; off < body; off += 256u) {    /* the CRC by pieces: no second copy of the project in RAM */
@@ -1047,6 +1047,17 @@ static void prj_from_v4(void)
     }
     prj_v5_defaults();
     prj.version = PRJ_VERSION;
+}
+
+/* format 6 to 7: one SAMPLE engine; the old notes-only SAMPLER is that engine in MODE NOTES */
+static void prj_merge_samplers(void)
+{
+    uint32_t t;
+    for (t = 0; t < NTRK; t++)
+        if (prj.snd[t].engine == E_SAMPLER_V6) {
+            prj.snd[t].engine = E_SAMPLE;
+            prj.snd[t].p[P_SMODE] = 1;
+        }
 }
 
 /* format 5 to 6: the sources are numbered from the entries (MY 1 is 0); a break (0 .. 5, gone) plays the first preset
@@ -1163,6 +1174,8 @@ static int prj_load(uint32_t k)
         return -1;
     if (ver == 4)
         prj_from_v4();                          /* a project of KAWA 0.2: it plays as it did */
+    if (ver <= 6)
+        prj_merge_samplers();
     if (ver <= 5)
         prj_srcs_from_v5();                     /* the six breaks are gone: the entries start at source 0 */
     prj_sanitize();

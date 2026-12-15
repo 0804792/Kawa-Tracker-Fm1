@@ -47,7 +47,8 @@ int main(void)
         memset(&prj.snd[0], 0, sizeof prj.snd[0]);
         memset(smp, 0, sizeof smp);
         memset(&prj.sed[0], 0, sizeof prj.sed[0]);
-        prj.snd[0].engine = E_SAMPLER;
+        prj.snd[0].engine = E_SAMPLE;
+        prj.snd[0].p[P_SMODE] = 1;
         prj.snd[0].p[P_SRC] = (int8_t)(NUSR + i);
         sed_reset(&prj.sed[0]);
         smp_on(0, 60, &none);
