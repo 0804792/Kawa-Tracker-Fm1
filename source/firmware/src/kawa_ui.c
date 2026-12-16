@@ -538,7 +538,7 @@ static void draw_track(void)
             s[0] = 0;
             note_text(t, c->note, s, wide);
             if (wide) {
-                g_text(x + 3, y, s, on ? g_mix(col, C_WHITE, 90) : C_FAINT, T_CROP | (on ? T_BOLD : 0));
+                g_text(x + 3, y, s, on ? g_mix(col, C_WHITE, 90) : c->note == NOTE_OFF ? g_mix(col, C_WHITE, 150) : C_FAINT, T_CROP | ((on || c->note == NOTE_OFF) ? T_BOLD : 0));
                 if (on) {                       /* the volume as a bar */
                     int32_t h = (int32_t)(c->vol * 10u / 15u);
                     g_rect(x + 29, y + 11 - h, 2, h, g_mix(col, C_BG, 80));
@@ -557,7 +557,7 @@ static void draw_track(void)
                     if (o) g_icon(x + 82, y + 2, FXD[o % FX_N].icon, two ? C_GOLD : C_GO, 1);
                 }
             } else {
-                g_text(x + (w - 16) / 2, y, s, on ? g_mix(C_BG, note_up(t, c->note) ? C_GOLD : col, 120u + c->vol * 9u) : C_RULE, T_CROP);
+                g_text(x + (w - 16) / 2, y, s, on ? g_mix(C_BG, note_up(t, c->note) ? C_GOLD : col, 120u + c->vol * 9u) : c->note == NOTE_OFF ? g_mix(C_BG, col, 230) : C_RULE, T_CROP);
                 if (c->fx || c->fx2) g_rect(x + w - 3, y + 1, 2, 2, c->fx ? C_GOLD : C_GO);
             }
         }
@@ -652,7 +652,7 @@ static void draw_grid(void)
             g_rrect(x, y, 58, 44, c->note == NOTE_OFF ? C_BG2 : g_mix(C_BG, col, 80u + c->vol * 8u));
             s[0] = 0;
             note_text(t, c->note, s, 1);
-            g_text_c(x + 29, y + 15, s, c->note == NOTE_OFF ? C_FAINT : C_WHITE, T_CROP | T_BOLD);
+            g_text_c(x + 29, y + 15, s, c->note == NOTE_OFF ? g_mix(col, C_WHITE, 150) : C_WHITE, T_CROP | T_BOLD);
             if (c->fx || c->fx2) {              /* (the first trick; the second's icon if there is one) */
                 uint32_t f = c->fx ? c->fx : c->fx2;
                 g_icon(x + 47, y + 3, FXD[f % FX_N].icon, c->fx ? C_GOLD : C_GO, 1);
@@ -2447,6 +2447,11 @@ static void try_note_ends(void)
         }
 }
 
+static uint8_t last_fx[2], last_fxv[2];          /* the last effect set (column 1, column 2) and its value: the next empty cell starts with them */
+static cell_t fx_aud_cell;                      /* an effect knob turned: the cell sounds once the knob has stopped (ui_tick) */
+static uint8_t fx_aud, fx_aud_t;
+static uint32_t fx_aud_ms;
+
 /* AUDITION: with the song stopped, the cursor's cell sounds as it moves (the track's own), or the whole row (all the tracks,
  * to hear a chord or how the sounds blend). ARP held + PLAY switches between the two. */
 static uint8_t aud_row;
@@ -2487,9 +2492,11 @@ static void key_down(uint32_t k)
         if (ci < sed_n(&prj.sed[t]))
             se_cur = (uint8_t)(ci ? ci + 1u : 0u);
     }
-    key_note[k] = (uint8_t)note;
+    if (k == 26u && rec && (page == PG_TRACK || page == PG_GRID || page == PG_SOUND || page == PG_ENV))
+        note = NOTE_OFF, fx = 0, fxv = 0;       /* entering notes: the top key is OFF (it ends the track's note, and is written like a note) */
+    key_note[k] = note == NOTE_OFF ? 0u : (uint8_t)note;
     key_trk[k] = (uint8_t)t;
-    brush_note[t] = note;
+    if (note != NOTE_OFF) brush_note[t] = note;
     pv_ms[t] = 0;                               /* (the key has the voice now: no preview's end cuts it) */
     ev_push(EV_ON, t, note, vol, fx, fxv);
     if (!rec || (page != PG_TRACK && page != PG_GRID && page != PG_SOUND && page != PG_ENV))
@@ -2570,23 +2577,41 @@ static void cell_turn(cell_t *c, uint32_t pi, uint32_t t, uint32_t knob, int32_t
         c->vol = (uint8_t)clampi((int32_t)c->vol + d, 1, 15);   /* (4 bits) */
         brush_vol[t] = c->vol;
         break;
-    case 2:
-        v = ((int32_t)(two ? c->fx2 : c->fx) + d) % (int32_t)FX_N;
-        if (v < 0) v += FX_N;
-        if (two) { c->fx2 = (uint8_t)v; c->fxv2 = (uint8_t)FXD[v].def; }
-        else { c->fx = (uint8_t)v; c->fxv = (uint8_t)FXD[v].def; }
+    case 2: {
+        uint32_t col = two ? 1u : 0u, cur = two ? c->fx2 : c->fx, nf;
+        int32_t nv;
+        if (cur == 0u && last_fx[col])          /* an empty effect: the first click is the last effect used */
+            nf = last_fx[col];
+        else {
+            v = ((int32_t)cur + d) % (int32_t)FX_N;
+            if (v < 0) v += FX_N;
+            nf = (uint32_t)v;
+        }
+        nv = nf && nf == last_fx[col] ? (int32_t)(int8_t)last_fxv[col] : FXD[nf].def;   /* its last value, or a new effect's default */
+        if (two) { c->fx2 = (uint8_t)nf; c->fxv2 = (uint8_t)nv; }
+        else { c->fx = (uint8_t)nf; c->fxv = (uint8_t)nv; }
+        if (nf) { last_fx[col] = (uint8_t)nf; last_fxv[col] = (uint8_t)nv; }
         break;
+    }
     case 3:
         if (two) {
             if (!c->fx2) break;
             v = clampi((int8_t)c->fxv2 + d, FXD[c->fx2].lo, FXD[c->fx2].hi);
             c->fxv2 = (uint8_t)(int8_t)v;
+            last_fx[1] = c->fx2; last_fxv[1] = c->fxv2;
         } else {
             if (!c->fx) break;
             v = clampi((int8_t)c->fxv + d, FXD[c->fx].lo, FXD[c->fx].hi);
             c->fxv = (uint8_t)(int8_t)v;
+            last_fx[0] = c->fx; last_fxv[0] = c->fxv;
         }
         break;
+    }
+    if (preview && !sq_play && (knob == 2u || knob == 3u) && c->note && c->note != NOTE_OFF && (c->fx || c->fx2)) {
+        fx_aud_cell = *c;                       /* hear the effect: once the knob has stopped (a copy: the cell may be a brush) */
+        fx_aud_t = (uint8_t)t;
+        fx_aud = 1;
+        fx_aud_ms = fm1_ms;
     }
 }
 
@@ -3785,6 +3810,10 @@ static void app_init(void)
 static void ui_tick(void)                       /* what the panel keeps up with, apart from the keys and the screen */
 {
     static uint32_t scan_ms;
+    if (fx_aud && fm1_ms - fx_aud_ms > 200u) {   /* an effect knob has stopped: the cell sounds once */
+        fx_aud = 0;
+        if (!sq_play && page == PG_TRACK && fx_aud_t < NTRK) try_cell(fx_aud_t, &fx_aud_cell);
+    }
     if (smp_aud && fm1_ms - smp_aud_ms > 200u) {   /* the sample editor's knob has stopped: play the sound once */
         smp_aud = 0;
         if (!sq_play && page == PG_SOUND && smp_aud_t < NTRK) try_note(smp_aud_t, 60u, 12, 0, 0);

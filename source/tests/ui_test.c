@@ -976,6 +976,40 @@ int main(void)
         printf("25. the slice count keeps slices set by hand: ok\n");
     }
 
+    {                                           /* 26. the top key is OFF while notes are entered; the effect knobs remember; an effect is heard once the knob stops */
+        cell_t c1, c2;
+        fresh();
+        rec = 1; prj.step = 1; cur_trk = 0; cur_row = 3; ui_pat = 0;
+        keyp(26, 1); keyp(26, 0);
+        CHECK(prj.pat[0].c[3][0].note == NOTE_OFF && cur_row == 4, "26. REC: the top key writes OFF and goes on a row (%u, row %u)", prj.pat[0].c[3][0].note, cur_row);
+        keyp(25, 1); keyp(25, 0);
+        CHECK(prj.pat[0].c[4][0].note != NOTE_OFF && prj.pat[0].c[4][0].note != 0, "26. the key below it is a note (%u)", prj.pat[0].c[4][0].note);
+        rec = 0; cur_row = 7;
+        keyp(26, 1); keyp(26, 0);
+        CHECK(prj.pat[0].c[7][0].note == 0, "26. without REC the top key writes nothing (%u)", prj.pat[0].c[7][0].note);
+        memset(&c1, 0, sizeof c1); memset(&c2, 0, sizeof c2);
+        c1.note = 60; c1.vol = 12; c2.note = 62; c2.vol = 12;
+        last_fx[0] = last_fxv[0] = 0;
+        cell_turn(&c1, 0, 0, 2, 1, 0, 0, 0);
+        CHECK(c1.fx == 1 && c1.fxv == FXD[1].def, "26. the first effect ever: the first in the list (%u)", c1.fx);
+        cell_turn(&c1, 0, 0, 2, 1, 0, 0, 0);
+        cell_turn(&c1, 0, 0, 3, 1, 0, 0, 0);
+        CHECK(c1.fx == 2 && c1.fxv == (uint8_t)(FXD[2].def + 1), "26. effect 2 with its value raised (%u %d)", c1.fx, (int8_t)c1.fxv);
+        cell_turn(&c2, 0, 0, 2, -1, 0, 0, 0);
+        CHECK(c2.fx == 2 && c2.fxv == c1.fxv, "26. an empty cell: the first click is the last effect and its value (%u %d)", c2.fx, (int8_t)c2.fxv);
+        cell_turn(&c2, 0, 0, 2, 1, 0, 0, 0);
+        CHECK(c2.fx == 3 && c2.fxv == (uint8_t)FXD[3].def, "26. a different effect: its own default (%u %d)", c2.fx, (int8_t)c2.fxv);
+        fx_aud = 0; sq_play = 0; page = PG_TRACK;
+        cell_turn(&c2, 0, 0, 3, 1, 1, 0, 0);
+        cell_turn(&c2, 0, 0, 3, 1, 1, 0, 0);
+        CHECK(fx_aud == 1 && fx_aud_cell.note == 62, "26. turning an effect knob asks for one audition");
+        fm1_ms += 100u; ui_tick();
+        CHECK(fx_aud == 1, "26. ... not while it turns");
+        fm1_ms += 150u; ui_tick();
+        CHECK(fx_aud == 0, "26. ... and plays when it has stopped");
+        printf("26. top key OFF, effect memory and effect audition: ok\n");
+    }
+
     printf("ui_test: %s\n", fails ? "FAILED" : "passed");
     return fails != 0;
 }
