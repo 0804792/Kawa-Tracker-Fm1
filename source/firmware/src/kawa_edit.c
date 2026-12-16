@@ -953,6 +953,8 @@ typedef char prj_fits_a_slot[sizeof(project_t) <= SLOT_SIZE ? 1 : -1];
 static uint32_t prj_body(uint32_t ver)          /* the bytes the CRC covers (the CRC follows them) */
 {
     uint32_t pat_at = (uint32_t)((uint8_t *)&prj.pat - (uint8_t *)&prj);
+    if (ver < 10u && ver != 4u)                 /* (formats 5 to 9: the song's own kits are not in them) */
+        return (uint32_t)((uint8_t *)&prj.ckit - (uint8_t *)&prj);
     return ver == 4u ? pat_at + NPAT * V4_PAT : (uint32_t)((uint8_t *)&prj.crc - (uint8_t *)&prj);
 }
 static uint32_t slot_at(uint32_t k) { return STORE_LO + k * SLOT_SIZE; }
@@ -1017,7 +1019,7 @@ static int slot_valid(uint32_t k, char *name)   /* the slot holds a project: its
     uint32_t h[2], c = 0xFFFFFFFFu, off, body, crc_at;
     uint8_t buf[256];
     uint32_t crc;
-    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 8u && h[1] != 7u && h[1] != 6u && h[1] != 5u && h[1] != 4u))
+    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 9u && h[1] != 8u && h[1] != 7u && h[1] != 6u && h[1] != 5u && h[1] != 4u))
         return 0;
     body = crc_at = prj_body(h[1]);
     for (off = 0; off < body; off += 256u) {    /* the CRC by pieces: no second copy of the project in RAM */
@@ -1175,6 +1177,18 @@ static void prj_sanitize(void)                  /* a loaded project: nothing out
         }
         sed_fix(&prj.sed[t]);
     }
+    for (k = 0; k < NCK; k++) {                 /* format 10: the song's own kits */
+        kitx_t *kx = &prj.ckit[k];
+        kx->used = kx->used ? 1u : 0u;
+        if (kx->base >= NKIT) kx->base = 0;
+        for (i = 0; i < NDRUM; i++) {
+            kx->tune[i] = (int8_t)clampi(kx->tune[i], -24, 24);
+            kx->lvl[i] = (int8_t)clampi(kx->lvl[i], -12, 3);
+            kx->pan[i] = (int8_t)clampi(kx->pan[i], -7, 7);
+            if (kx->echo[i] > 15u) kx->echo[i] = 15;
+            if (kx->verb[i] > 15u) kx->verb[i] = 15;
+        }
+    }
     prj.grv.on = prj.grv.on ? 1u : 0u;
     prj.grv.len = (uint8_t)clampi(prj.grv.len, 1, 16);
     for (i = 0; i < 16u; i++)
@@ -1196,6 +1210,10 @@ static int prj_load(uint32_t k)
         prj_fit_reset();
     if (ver <= 8)
         prj_loop_reset();
+    if (ver <= 9) {
+        memset(prj.ckit, 0, sizeof prj.ckit);   /* (format 10: the song's own kits; a song of before has none) */
+        prj.version = PRJ_VERSION;
+    }
     if (ver <= 5)
         prj_srcs_from_v5();                     /* the six breaks are gone: the entries start at source 0 */
     prj_sanitize();

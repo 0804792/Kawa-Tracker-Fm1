@@ -445,12 +445,13 @@ static void app_audio(int32_t *out, uint32_t n)
             L[i] = R[i] = BL[i] = BR[i] = E[i] = V[i] = 0;
         for (t = 0; t < NTRK; t++) {
             const int8_t *p = prj.snd[t].p;
-            int32_t pan = p[P_PAN], gl, gr, es = clampi(p[P_ECHO], 0, 15) * 1300, vs = clampi(p[P_VERB], 0, 15) * 1700;
+            int32_t pan = p[P_PAN], pan0, gl, gr, es = clampi(p[P_ECHO], 0, 15) * 1300, vs = clampi(p[P_VERB], 0, 15) * 1700;
             int32_t *dl = lv_target == t + 1u || !lv_target ? BL : L, *dr = lv_target == t + 1u || !lv_target ? BR : R;
             uint32_t pk = peak[t];
             if (p[P_LFOD] == LFD_PAN)
                 pan += (tk[t].lfo * 7) >> 15;
             pan += tk[t].npan;                  /* PAN: this note's */
+            pan0 = pan;
             pan = clampi(pan, -7, 7) + 7;
             gl = PAN_G[pan][0];
             gr = PAN_G[pan][1];
@@ -467,6 +468,20 @@ static void app_audio(int32_t *out, uint32_t n)
                 dr[i] += (int32_t)(((int64_t)m * (gr * 5)) >> 16);   /* tracks keep headroom (64-bit products: */
                 E[i] += (int32_t)(((int64_t)m * es) >> 15);          /* the FM track goes past 100000) */
                 V[i] += (int32_t)(((int64_t)m * vs) >> 15);
+            }
+            if (kit_nx) {                       /* a copied kit's keys with a pan or sends of their own: the difference from the track's */
+                uint32_t j;
+                for (j = 0; j < kit_nx; j++) {
+                    int32_t kp = clampi(pan0 + kit_vx[j].pan, -7, 7) + 7, kl = PAN_G[kp][0] - gl, kr = PAN_G[kp][1] - gr;
+                    int32_t ke = kit_vx[j].e * 1300, kv = kit_vx[j].v * 1700;
+                    const int32_t *vb = kit_vb[j];
+                    for (i = 0; i < CHUNK; i++) {
+                        dl[i] += (int32_t)(((int64_t)vb[i] * (kl * 5)) >> 16);
+                        dr[i] += (int32_t)(((int64_t)vb[i] * (kr * 5)) >> 16);
+                        E[i] += (int32_t)(((int64_t)vb[i] * ke) >> 15);
+                        V[i] += (int32_t)(((int64_t)vb[i] * kv) >> 15);
+                    }
+                }
             }
             peak[t] = (uint16_t)(pk > 65535u ? 65535u : pk);
         }

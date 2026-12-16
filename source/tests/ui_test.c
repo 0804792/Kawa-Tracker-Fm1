@@ -1010,6 +1010,49 @@ int main(void)
         printf("26. top key OFF, effect memory and effect audition: ok\n");
     }
 
+    {                                           /* 27. the KEYS pages: a factory kit is copied by the first turn; the copy's keys have a mix of their own */
+        uint32_t pg, found = 0, kq = 0;
+        fresh();
+        cur_trk = 4;
+        prj.snd[4].engine = E_KIT; prj.snd[4].p[P_KIT] = 2;
+        set_page(PG_SOUND);
+        for (pg = 0; pg < 8u; pg++) { snd_page = (uint8_t)pg; if (sp_at(4, snd_page) == SP_KEYS) { found = 1; break; } }
+        CHECK(found && sp_n(4) == 8, "27. a KIT track has the KEYS pages (%u pages)", sp_n(4));
+        if (found) {
+            knob(0, 3);
+            CHECK(kk_cur == 3, "27. K1 chooses the key (%u)", kk_cur);
+            keyp(KEY_OF_WHITE[5], 1); keyp(KEY_OF_WHITE[5], 0);
+            CHECK(kk_cur != 3 && kk_cur < 16u, "27. a key played is the one the knobs edit (%u)", kk_cur);
+            kq = kk_cur;
+            CHECK(!kit_x(2) && prj.snd[4].p[P_KIT] == 2, "27. a factory kit is not a copy");
+            knob(1, 2);
+            CHECK(prj.snd[4].p[P_KIT] == (int8_t)NKIT && prj.ckit[0].used && prj.ckit[0].base == 2, "27. the first turn makes copy 1 of TECHNO (kit %d, base %u)", prj.snd[4].p[P_KIT], prj.ckit[0].base);
+            CHECK(prj.ckit[0].tune[kq] == 2, "27. TUNE of the key (%d)", prj.ckit[0].tune[kq]);
+            knob(2, -4); knob(3, 3);
+            CHECK(prj.ckit[0].lvl[kq] == -4 && prj.ckit[0].pan[kq] == 3, "27. LEVEL and PAN (%d, %d)", prj.ckit[0].lvl[kq], prj.ckit[0].pan[kq]);
+            knob(2, -20); knob(3, 20); knob(1, 40);
+            CHECK(prj.ckit[0].lvl[kq] == -12 && prj.ckit[0].pan[kq] == 7 && prj.ckit[0].tune[kq] == 24, "27. the ends (%d, %d, %d)", prj.ckit[0].lvl[kq], prj.ckit[0].pan[kq], prj.ckit[0].tune[kq]);
+            smp_aud = 0; sq_play = 0;
+            knob(1, -1);
+            CHECK(smp_aud == 1 && smp_aud_note == kq + 1u, "27. a turn asks for the key to be heard once the knob stops (%u, note %u)", smp_aud, smp_aud_note);
+            snd_page = (uint8_t)(snd_page + 1u);
+            CHECK(sp_at(4, snd_page) == SP_KEYS2, "27. KEYS 2 follows");
+            knob(1, 5); knob(2, 40);
+            CHECK(prj.ckit[0].echo[kq] == 5 && prj.ckit[0].verb[kq] == 15, "27. ECHO and REVERB (%u, %u)", prj.ckit[0].echo[kq], prj.ckit[0].verb[kq]);
+            knob(3, 1);
+            CHECK(!prj.ckit[0].tune[kq] && !prj.ckit[0].lvl[kq] && !prj.ckit[0].pan[kq] && !prj.ckit[0].echo[kq] && !prj.ckit[0].verb[kq], "27. RESET puts the key back as the drum is");
+            prj.ckit[0].tune[1] = 7;
+            snd_page = 0;                       /* SOUND: the KIT knob goes on to a copy not made yet: a copy of the copy, its keys too */
+            knob(0, 1);
+            CHECK(prj.snd[4].p[P_KIT] == (int8_t)(NKIT + 1u) && prj.ckit[1].used && prj.ckit[1].base == 2 && prj.ckit[1].tune[1] == 7, "27. the next copy is a copy of this one (kit %d, base %u, key 2 tune %d)", prj.snd[4].p[P_KIT], prj.ckit[1].base, prj.ckit[1].tune[1]);
+            prj.snd[4].p[P_KIT] = 2;
+            knob(0, -1);
+            CHECK(prj.snd[4].p[P_KIT] == 1, "27. back to a factory kit");
+        }
+        printf("27. the KEYS pages: copies of a kit, a mix a key: ok\n");
+    }
+
+
     printf("ui_test: %s\n", fails ? "FAILED" : "passed");
     return fails != 0;
 }

@@ -60,7 +60,7 @@ typedef struct {
     uint8_t len, on, pad[2];                    /* len 1..16 */
 } groove_t;
 #define PRJ_MAGIC 0x4157414Bu                   /* "KAWA" */
-#define PRJ_VERSION 9u
+#define PRJ_VERSION 10u
 typedef struct {
     uint32_t magic, version;
     char name[16];
@@ -77,6 +77,7 @@ typedef struct {
     table_t tbl[NTRK];                          /* (format 5 from here) */
     sedit_t sed[NTRK];
     groove_t grv;
+    kitx_t ckit[NCK];                           /* (format 10) the song's own kits: copies of a factory kit with a mix a key */
     uint32_t crc;
 } project_t;
 
@@ -86,6 +87,18 @@ typedef struct {
 #define POOL __attribute__((section(".pool")))
 #endif
 static project_t prj POOL;
+
+/* the KIT knob's kits: 0..NKIT-1 the factory's, then the song's copies (the factory kit a copy plays, its mix: kit_x) */
+static uint32_t kit_base(uint32_t k)
+{
+    if (k < NKIT) return k;
+    if (k - NKIT >= NCK) return 0;
+    return prj.ckit[k - NKIT].base < NKIT ? prj.ckit[k - NKIT].base : 0u;
+}
+static const kitx_t *kit_x(uint32_t k)          /* a made copy's mix, else 0 (a factory kit: every key as it is) */
+{
+    return k >= NKIT && k - NKIT < NCK && prj.ckit[k - NKIT].used ? &prj.ckit[k - NKIT] : 0;
+}
 
 /* 64 steps: a pattern can go on into the next one (its pad[0] is 1): both play as one, 32 + 32 steps (GRID, OCT-/OCT+).
  * The next pattern stays a pattern of its own: unlinked, it is the second half played alone */

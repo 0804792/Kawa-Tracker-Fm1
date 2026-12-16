@@ -6,10 +6,21 @@
  * change of kit; the other keys are the kit's own */
 #define NDRUM 16u
 #define NKIT 8u
-static const char *const L_KITS[NKIT * 3u] = {   /* (K_LIST: French, English, Spanish) */
-    "ACOUST.", "HIP HOP", "TECHNO", "DUB", "LO-FI", "GAMEBOY", "SNES", "PERCUS",
-    "ACOUST.", "HIP HOP", "TECHNO", "DUB", "LO-FI", "GAMEBOY", "SNES", "PERCS",
-    "ACUST.", "HIP HOP", "TECHNO", "DUB", "LO-FI", "GAMEBOY", "SNES", "PERCUS"};
+/* the song's own kits (format 10): a copy of a factory kit whose 16 keys each have a mix of their own. Kit number NKIT + n
+ * of the KIT knob is copy n; it is made the first time the knob reaches it, as a copy of the kit it came from (its keys too) */
+#define NCK 8u
+#define NKL (NKIT + NCK)                        /* every kit the KIT knob reaches */
+typedef struct {
+    uint8_t used, base;                         /* made; the factory kit whose drums it plays */
+    int8_t tune[NDRUM];                         /* each key: semitones over the drum's own (-24..24) */
+    int8_t lvl[NDRUM];                          /* its level in steps (-12..3: 0 is the drum's own, -12 is silent) */
+    int8_t pan[NDRUM];                          /* its pan, -7..7, added to the track's */
+    uint8_t echo[NDRUM], verb[NDRUM];           /* its sends 0..15, added to the track's */
+} kitx_t;
+static const char *const L_KITS[NKL * 3u] = {   /* (K_LIST: French, English, Spanish) */
+    "ACOUST.", "HIP HOP", "TECHNO", "DUB", "LO-FI", "GAMEBOY", "SNES", "PERCUS", "PERSO 1", "PERSO 2", "PERSO 3", "PERSO 4", "PERSO 5", "PERSO 6", "PERSO 7", "PERSO 8",
+    "ACOUST.", "HIP HOP", "TECHNO", "DUB", "LO-FI", "GAMEBOY", "SNES", "PERCS", "USER 1", "USER 2", "USER 3", "USER 4", "USER 5", "USER 6", "USER 7", "USER 8",
+    "ACUST.", "HIP HOP", "TECHNO", "DUB", "LO-FI", "GAMEBOY", "SNES", "PERCUS", "PROPIO1", "PROPIO2", "PROPIO3", "PROPIO4", "PROPIO5", "PROPIO6", "PROPIO7", "PROPIO8"};
 static const char KIT_CODE3[NKIT][NDRUM][4] = {   /* what the tracker shows, wide (3) and narrow (2) */
     {"KIK", "ROK", "SNR", "STK", "CHH", "OHH", "LTM", "HTM", "CRS", "RID", "BEL", "FTM", "PHH", "BRS", "RMS", "FLM"},
     {"KIK", "808", "SNR", "RIM", "CHH", "OHH", "LTM", "HTM", "CRS", "SNP", "SHK", "TAM", "VNL", "SCR", "KCK", "CLP"},

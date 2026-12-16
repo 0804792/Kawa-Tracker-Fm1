@@ -682,12 +682,18 @@ static void lfo_chunk(trk_t *v, const int8_t *p)
 }
 
 /* ---- one track, one chunk: the engine, the envelope, the effect -> out (mono) */
+/* a KIT track's keys that have a pan or sends of their own (a copied kit): each one's output, at the track's level, for the
+ * mixer (kawa_seq.c), which adds the difference from the track's own pan and sends; the track's insert and SAT do not see it */
+static int32_t kit_vb[NDV][CHUNK];
+static struct { int8_t pan; uint8_t e, v; } kit_vx[NDV];
+static uint32_t kit_nx;
 static void track_chunk(uint32_t t, int32_t *out)
 {
     trk_t *v = &tk[t];
     const int8_t *p = prj.snd[t].p;
     uint32_t e = prj.snd[t].engine, i, dest = (uint32_t)p[P_LFOD];
-    int32_t raw[CHUNK], pit, gain, tgt, da, amp, fxa = p[P_FXA];
+    int32_t raw[CHUNK], pit, gain, tgt, da, amp, amp0, fxa = p[P_FXA];
+    kit_nx = 0;
     int32_t ton = TON_A[clampi(e == E_KIT ? p[P_KTON] : IS_SMP(e) ? p[P_STON] : p[P_TON], 0, 15)];
     int active = v->stage != 0 || v->amp != 0;
     lfo_chunk(v, p);
@@ -840,8 +846,23 @@ static void track_chunk(uint32_t t, int32_t *out)
         }
     } else if (e == E_KIT) {
         if (cpu_shed >= 3u) drum[t][drum_next[t]].on = 0;   /* (the governor: the older voice goes) */
-        for (i = 0; i < NDV; i++)
-            drum_chunk(&drum[t][i], raw);
+        for (i = 0; i < NDV; i++) {
+            drum_t *dv = &drum[t][i];
+            if (dv->on && (dv->xp || dv->xe || dv->xv)) {   /* a key with its own pan or sends: its own buffer, for the mixer */
+                int32_t *vb = kit_vb[kit_nx];
+                uint32_t j;
+                for (j = 0; j < CHUNK; j++)
+                    vb[j] = 0;
+                drum_chunk(dv, vb);
+                for (j = 0; j < CHUNK; j++)
+                    raw[j] += vb[j];
+                kit_vx[kit_nx].pan = dv->xp;
+                kit_vx[kit_nx].e = dv->xe;
+                kit_vx[kit_nx].v = dv->xv;
+                kit_nx++;
+            } else
+                drum_chunk(dv, raw);
+        }
         if (ton < 32767)
             for (i = 0; i < CHUNK; i++) { v->lp += (int32_t)(((int64_t)(raw[i] - v->lp) * ton) >> 15); raw[i] = v->lp; }
         active = 1;
@@ -867,13 +888,23 @@ static void track_chunk(uint32_t t, int32_t *out)
         tgt = (int32_t)(((int64_t)tgt * (32767 - ((32767 - v->lfo) >> 1) * 1)) >> 15);
     if (lv_mute >> t & 1u)
         tgt = 0;
-    amp = v->amp;
+    amp = amp0 = v->amp;
     da = (tgt - amp) / (int32_t)CHUNK;
     for (i = 0; i < CHUNK; i++) {
         out[i] = (int32_t)(((int64_t)raw[i] * amp) >> 15);
         amp += da;
     }
     v->amp = tgt;
+    if (kit_nx) {                               /* the keys with their own pan or sends: their buffers go the way of the track's, at its level */
+        uint32_t j;
+        for (j = 0; j < kit_nx; j++) {
+            int32_t a = amp0;
+            for (i = 0; i < CHUNK; i++) {
+                kit_vb[j][i] = (int32_t)(((int64_t)kit_vb[j][i] * a) >> 15);
+                a += da;
+            }
+        }
+    }
     if (cpu_shed < 2u)                          /* (the load governor: kawa_seq.c) */
         fx_insert(&v->fx, p[P_FXT], fxa, p[P_FXB], p[P_FXM], out, CHUNK);
 }

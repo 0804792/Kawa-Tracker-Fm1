@@ -522,6 +522,58 @@ int main(void)
         CHECK(g_font == FN_8BIT, "9. the font chosen did not come back (%u)", g_font);
         printf("9. settings: 0.2's keep FR and the theme, font DOUCE; new: EN, DOUCE; a choice is kept\n");
     }
+    /* 10. a copy of a kit: each key's level, tune, pan and sends (the hits are played through the whole mixer) */
+    {
+        typedef struct { double l, r, tail; uint32_t h; } kres_t;
+        kres_t base, cp, lv0, lv6, tu, pl, pr, ec, rv;
+        kres_t *rs[9] = {&base, &cp, &lv0, &lv6, &tu, &pl, &pr, &ec, &rv};
+        uint32_t c, b;
+        for (c = 0; c < 9u; c++) {
+            kres_t *r = rs[c];
+            fresh();
+            sound_preset(4, preset_named(E_KIT, 0));
+            prj.snd[4].p[P_PAN] = 0;
+            prj.snd[4].p[P_ECHO] = 0;
+            prj.snd[4].p[P_VERB] = 0;
+            if (c) {                            /* copy 0 of the kit, ACOUSTIC's, with key 3 (a snare) changed */
+                prj.ckit[0].used = 1;
+                prj.ckit[0].base = 0;
+                prj.snd[4].p[P_KIT] = (int8_t)NKIT;
+                if (c == 2u) prj.ckit[0].lvl[2] = -12;
+                if (c == 3u) prj.ckit[0].lvl[2] = -6;
+                if (c == 4u) prj.ckit[0].tune[2] = 12;
+                if (c == 5u) prj.ckit[0].pan[2] = -7;
+                if (c == 6u) prj.ckit[0].pan[2] = 7;
+                if (c == 7u) prj.ckit[0].echo[2] = 15;
+                if (c == 8u) prj.ckit[0].verb[2] = 15;
+            }
+            r->l = r->r = r->tail = 0;
+            r->h = 2166136261u;
+            ev_push(EV_ON, 4, 3, 15, 0, 0);    /* drum 3 (the snare) */
+            for (b = 0; b < 200u; b++) {
+                uint32_t i;
+                block();
+                for (i = 0; i < BLK; i++) {
+                    double l = out[2u * i], rr = out[2u * i + 1u];
+                    r->l += l * l;
+                    r->r += rr * rr;
+                    if (b >= 40u) r->tail += l * l + rr * rr;
+                    r->h = (r->h ^ (uint32_t)out[2u * i]) * 16777619u;
+                }
+            }
+        }
+        CHECK(base.l > 1e9, "10. the snare is silent (%g)", base.l);
+        CHECK(cp.l > base.l * 0.97 && cp.l < base.l * 1.03 && cp.r > base.r * 0.97 && cp.r < base.r * 1.03, "10. a copy with every key as it is does not sound as the factory kit (%g, %g)", cp.l, base.l);   /* (the noise runs on from the last hit: not bit for bit) */
+        CHECK(lv0.l + lv0.r < (base.l + base.r) * 0.001, "10. level -12: not silent (%g of %g)", lv0.l + lv0.r, base.l + base.r);
+        CHECK(lv6.l + lv6.r < (base.l + base.r) * 0.45 && lv6.l + lv6.r > (base.l + base.r) * 0.1, "10. level -6: not about a quarter of the power (%g of %g)", lv6.l + lv6.r, base.l + base.r);
+        CHECK(tu.l < base.l * 0.9 || tu.l > base.l * 1.1, "10. tune +12: it sounds the same (%g, %g)", tu.l, base.l);
+        CHECK(base.l > base.r * 0.9 && base.l < base.r * 1.1, "10. the track at the centre is not balanced (%g, %g)", base.l, base.r);
+        CHECK(pl.l > pl.r * 4.0, "10. key pan -7: not on the left (%g, %g)", pl.l, pl.r);
+        CHECK(pr.r > pr.l * 4.0, "10. key pan +7: not on the right (%g, %g)", pr.l, pr.r);
+        CHECK(ec.tail > base.tail * 1.5, "10. key echo 15: the tail is not more than the kit's (%g, %g)", ec.tail, base.tail);
+        CHECK(rv.tail > base.tail * 1.2, "10. key reverb 15: the tail is not more than the kit's (%g, %g)", rv.tail, base.tail);
+        printf("10. a copy of a kit: a key's level, tune, pan, echo and reverb: %s\n", fails ? "NO" : "ok");
+    }
     /* the SLICE engine's first sound chops (the markers and the slice keys), the SAMPLER's plays the notes */
     prj_new();
     sound_preset(2, preset_first(E_SAMPLE));

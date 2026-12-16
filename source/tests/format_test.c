@@ -125,7 +125,7 @@ int main(void)
     /* 5. a project of format 5 (before the breaks went): its sources are moved down by six; a break plays the first preset */
     {
         uint8_t *fl = host_flash[2];
-        uint32_t body = prj_body(PRJ_VERSION), off, c = 0xFFFFFFFFu, h6 = 5u;
+        uint32_t body = prj_body(5u), off, c = 0xFFFFFFFFu, h6 = 5u;
         prj_new();
         prj.snd[5].engine = E_SAMPLE;  prj.snd[5].p[P_SRC] = 3; prj.snd[5].p[P_SMODE] = 0;   /* a break (ABYSSE), in slice mode */
         prj.snd[4].engine = E_SAMPLER_V6; prj.snd[4].p[P_SRC] = 6 + 2;       /* MY 3 */
@@ -154,7 +154,7 @@ int main(void)
     /* 6. a project of format 7: FIT was a switch only the breaks used; it starts at OFF, PLAY at SMOOTH */
     {
         uint8_t *fl = host_flash[2];
-        uint32_t body = prj_body(PRJ_VERSION), off, c = 0xFFFFFFFFu, h7 = 7u;
+        uint32_t body = prj_body(7u), off, c = 0xFFFFFFFFu, h7 = 7u;
         prj_new();
         prj.snd[5].engine = E_SAMPLE;
         prj.snd[5].p[P_FIT] = 1;
@@ -179,7 +179,7 @@ int main(void)
     /* 7. a project of format 8: NORMALISE is gone; the gain field is where a loop starts now (at the start) */
     {
         uint8_t *fl = host_flash[2];
-        uint32_t body = prj_body(PRJ_VERSION), off, c = 0xFFFFFFFFu, h8 = 8u;
+        uint32_t body = prj_body(8u), off, c = 0xFFFFFFFFu, h8 = 8u;
         prj_new();
         prj.sed[5].norm = 1;
         prj.sed[5].gain = 2000;
@@ -195,6 +195,37 @@ int main(void)
         CHECK(prj_load(2) == 0, "7: refused");
         CHECK(!prj.sed[5].norm && prj.sed[5].gain == prj.sed[5].start, "7: norm %u gain %u after format 8", prj.sed[5].norm, prj.sed[5].gain);
         printf("7. a format-8 project: NORMALISE off, the loop starts at the start: %s\n", fails ? "NO" : "ok");
+    }
+    /* 8. a project of format 9: it has no kits of its own (kit copies came with format 10); a copy made now comes back as it was */
+    {
+        uint8_t *fl = host_flash[2];
+        uint32_t body = prj_body(9u), off, c = 0xFFFFFFFFu, h9 = 9u;
+        prj_new();
+        prj.ckit[1].used = 1;                   /* (junk where a format-9 slot has its CRC and what follows: it must not be read as kits) */
+        prj.ckit[1].base = 3;
+        CHECK(prj_save(2) == 0, "8: the save failed");
+        memcpy(fl + 4, &h9, 4);
+        for (off = 0; off < body; off += 256u) {
+            uint32_t n = body - off < 256u ? body - off : 256u;
+            c = crc_step(c, fl + off, n);
+        }
+        c = ~c;
+        memcpy(fl + body, &c, 4);
+        CHECK(slot_valid(2, 0) == 9, "8: not seen as format 9 (%d)", slot_valid(2, 0));
+        prj_new();
+        CHECK(prj_load(2) == 0, "8: refused");
+        CHECK(prj.version == PRJ_VERSION && !prj.ckit[1].used && !prj.ckit[0].used, "8: a format-9 project has no kits of its own (%u)", prj.ckit[1].used);
+        prj.ckit[2].used = 1; prj.ckit[2].base = 6; prj.ckit[2].tune[3] = -5; prj.ckit[2].lvl[3] = -4; prj.ckit[2].pan[3] = 6;
+        prj.ckit[2].echo[3] = 9; prj.ckit[2].verb[3] = 15;
+        prj.snd[4].p[P_KIT] = (int8_t)(NKIT + 2u);
+        CHECK(prj_save(2) == 0 && (prj_new(), prj_load(2) == 0), "8: the round trip failed");
+        CHECK(prj.ckit[2].used && prj.ckit[2].base == 6 && prj.ckit[2].tune[3] == -5 && prj.ckit[2].lvl[3] == -4 && prj.ckit[2].pan[3] == 6 &&
+              prj.ckit[2].echo[3] == 9 && prj.ckit[2].verb[3] == 15 && prj.snd[4].p[P_KIT] == (int8_t)(NKIT + 2u), "8: the copy did not come back");
+        prj.ckit[3].base = 200; prj.ckit[3].used = 7; prj.ckit[3].tune[0] = 100; prj.ckit[3].pan[1] = -100; prj.ckit[3].echo[2] = 99; prj.ckit[3].lvl[5] = 50;
+        prj_sanitize();
+        CHECK(prj.ckit[3].base < NKIT && prj.ckit[3].used == 1 && prj.ckit[3].tune[0] == 24 && prj.ckit[3].pan[1] == -7 && prj.ckit[3].echo[2] == 15 &&
+              prj.ckit[3].lvl[5] == 3, "8: out of range, not made safe");
+        printf("8. a format-9 project has no kits of its own; a copy comes back as it was: %s\n", fails ? "NO" : "ok");
     }
     printf("sizes: cell %u B, pattern %u B, project %u B of a %u B slot\n", (unsigned)sizeof(cell_t),
            (unsigned)sizeof(pat_t), (unsigned)sizeof(project_t), SLOT_SIZE);

@@ -24,6 +24,8 @@ typedef struct {
     uint8_t hits, gap;                          /* re-strikes left, chunks to the next */
     int8_t dec;                                 /* the DECAY knob at the hit */
     uint8_t sr;                                 /* the hold's rate (SR_*) */
+    int8_t xp;                                  /* the key's pan, echo and reverb sends over the track's (a copied kit: kawa_kits.h) */
+    uint8_t xe, xv;
     uint16_t choke, pad;                        /* a fast fade (per chunk, Q16): CUT or the same drum again */
     uint32_t ph, ph2, nph, wph, shp, rnd, lfsr, t;   /* t: frames since the hit */
     uint32_t mph[6];
@@ -91,7 +93,8 @@ static void drum_on(uint32_t t, uint32_t d, int32_t tune, int32_t crush)   /* tu
 {                                                                       /* crush: the cell's (CRUSH), or -1: the knob */
     drum_t *v, *o;
     const int8_t *p = prj.snd[t].p;
-    uint32_t kit = (uint32_t)clampi(p[P_KIT], 0, NKIT - 1), j;
+    uint32_t kp = (uint32_t)clampi(p[P_KIT], 0, NKL - 1), kit = kit_base(kp), j;
+    const kitx_t *kx = kit_x(kp);                /* a copy of a kit: each key's tune, level, pan and sends */
     const drumdef_t *k = &KITS[kit][d & 15u];
     int32_t g = clampi(k->drive + p[P_DRIVE], 0, 30);
     for (j = 0; j < NDV; j++) {                 /* the voices playing: the same drum again, or a hat over a hat, chokes */
@@ -113,7 +116,7 @@ static void drum_on(uint32_t t, uint32_t d, int32_t tune, int32_t crush)   /* tu
     drum_next[t] = (uint8_t)((drum_last[t] + 1u) % NDV);
     v->drum = (uint8_t)(d & 15u);
     v->kit = (uint8_t)kit;
-    v->tune = p[P_TUNE] + tune;
+    v->tune = p[P_TUNE] + tune + (kx ? kx->tune[d & 15u] : 0);
     v->dec = (int8_t)(p[P_DECAY] * 2);
     v->pe = k->drop * 256;
     v->ae = k->tone ? 65535 : 0;
@@ -125,6 +128,15 @@ static void drum_on(uint32_t t, uint32_t d, int32_t tune, int32_t crush)   /* tu
     v->gap = k->hgap;
     v->choke = 0;
     v->drive = (256 + 48 * g + 8 * g * g) * k->vol >> 7;   /* x1, 1.5 (2), 2.25 (4), 4.5 (8), 10.8 (15); Q8 */
+    v->xp = 0;
+    v->xe = v->xv = 0;
+    if (kx) {                                   /* the key's level (12 steps is x1, as MIX VOLUME), pan and sends */
+        if (kx->lvl[d & 15u])
+            v->drive = (int32_t)((uint32_t)v->drive * (uint32_t)(clampi(kx->lvl[d & 15u], -12, 3) + 12) * 5461u >> 16);
+        v->xp = (int8_t)clampi(kx->pan[d & 15u], -7, 7);
+        v->xe = (uint8_t)clampi(kx->echo[d & 15u], 0, 15);
+        v->xv = (uint8_t)clampi(kx->verb[d & 15u], 0, 15);
+    }
     v->crush = (uint8_t)clampi(k->bits + (crush >= 0 ? crush : p[P_KCRUSH]), 0, 7);
     v->sr = k->srate;
     if (!v->rnd)
