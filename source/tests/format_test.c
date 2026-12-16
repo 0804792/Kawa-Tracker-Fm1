@@ -127,7 +127,7 @@ int main(void)
         uint8_t *fl = host_flash[2];
         uint32_t body = prj_body(PRJ_VERSION), off, c = 0xFFFFFFFFu, h6 = 5u;
         prj_new();
-        prj.snd[5].engine = E_SAMPLE;  prj.snd[5].p[P_SRC] = 3;           /* a break (ABYSSE) */
+        prj.snd[5].engine = E_SAMPLE;  prj.snd[5].p[P_SRC] = 3; prj.snd[5].p[P_SMODE] = 0;   /* a break (ABYSSE), in slice mode */
         prj.snd[4].engine = E_SAMPLER_V6; prj.snd[4].p[P_SRC] = 6 + 2;       /* MY 3 */
         prj.snd[3].engine = E_SAMPLER_V6; prj.snd[3].p[P_SRC] = 6 + 16 + 1;  /* the preset after the first */
         prj.snd[0].engine = E_PULSE;   prj.snd[0].p[P_SRC] = 3;           /* (another engine's knob: left alone) */

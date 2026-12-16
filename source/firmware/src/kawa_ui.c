@@ -1098,9 +1098,9 @@ static void sli_cards(uint32_t t, uint32_t sp)
             else str_cat(s, TR("NON", "OFF", "NO"));
             num = se->rev;
         } else if (sp == SP_SON2 && i == 0u) {
-            static const char *const PLAY_TXT[3] = {"OFF", "ON", "AMIGA"};   /* ALIAS: off = smooth, on = no interpolation, AMIGA: and its low-pass */
+            static const char *const PLAY_TXT[3] = {"ON", "OFF", "AMIGA"};   /* INTERP: on = smooth, off = no interpolation (aliasing), AMIGA: and its low-pass */
             uint32_t pl = SND_PLAY(t) > 2u ? 0u : SND_PLAY(t);
-            nm = "ALIAS";
+            nm = "INTERP";
             str_cat(s, PLAY_TXT[pl]);
             num = (int32_t)pl;
             den = 2;
@@ -2734,10 +2734,21 @@ static void knob(uint32_t i, int32_t d)
                 undo_push_snd(t, 1);
                 chop_edit_turn(t, i, d);
             } else if (i == 2u) {
-                int32_t n = clampi((int32_t)sed_n(cs) + d, 1, 16);
+                int32_t was = (int32_t)sed_n(cs), n = clampi(was + d, 1, 16);
                 undo_push_snd(t, 1);
                 cs->pad = (uint8_t)(n == 16 ? 0 : n);
-                smp_even(cs);                   /* (a new count: the slices even again) */
+                if (!cs->manual || arp_held) {  /* even slices: the new count spaces them again (ARP held: even again, set by hand or not) */
+                    smp_even(cs);
+                    if (arp_held) arp_turned = 1;
+                } else {                        /* set by hand: the slices before stay; the last goes, or the last is cut in two */
+                    uint32_t k;
+                    for (k = 0; k < 16u; k++)
+                        if ((int32_t)k >= n) cs->sl[k] = cs->end;
+                    if (n > was && was >= 1) {
+                        uint32_t lo = cs->sl[was - 1], hi = cs->end;
+                        cs->sl[was] = (uint16_t)(lo + (hi - lo) / 2u);
+                    }
+                }
                 if (se_cur > (uint32_t)n) se_cur = (uint8_t)n;
                 sed_fix(cs);
                 touched();

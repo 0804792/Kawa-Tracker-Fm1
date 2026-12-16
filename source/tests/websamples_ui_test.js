@@ -518,8 +518,7 @@ test("the sounds fit in total but the free space is in pieces: the counter says 
     const m = await open();
     await files(m.page, [["kick.wav", F.kick], ["hat.wav", F.hat]]);
     await settled(m.page, 2);
-    await m.page.locator(".item").nth(0).locator("select.mode").selectOption("1");
-    await m.page.locator(".item").nth(1).locator("select.mode").selectOption("2");
+    await m.page.locator(".item").nth(0).locator("input.chop").check();     // (the second is left as it starts: notes)
     await m.page.locator("#send").click();
     await m.page.waitForFunction(() => /^Done: 2 sounds sent/.test(document.getElementById("summary").textContent), null, { timeout: 15000 });
     const flags = await m.page.evaluate(() => [0, 1].map(k => (window.__dev.usrHdr[k].rsv1 >>> 8) & 3));

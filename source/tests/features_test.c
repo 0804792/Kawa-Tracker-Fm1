@@ -521,6 +521,7 @@ int main(void)
     /* the SLICE engine's first sound chops (the markers and the slice keys), the SAMPLER's plays the notes */
     prj_new();
     sound_preset(2, preset_first(E_SAMPLE));
+    prj.snd[2].p[P_SMODE] = 0;                  /* (the first sound is a notes sound; MODE chooses chop) */
     CHECK(prj.snd[2].engine == E_SAMPLE && note_mode(2) == NM_SLICE, "SLICE: its first sound is not in slice mode (mode %d)", prj.snd[2].p[P_SMODE]);
     sound_preset(2, preset_first(E_SAMPLE));
     prj.snd[2].p[P_SMODE] = 1;

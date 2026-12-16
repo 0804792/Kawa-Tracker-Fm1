@@ -911,23 +911,17 @@ int main(void)
         usr_hdr[2].rsv[1] = 3u | (2u << 8);
         param_turn(5, P_SRC, -1);
         CHECK(prj.snd[5].p[P_SMODE] == 1, "23. a sound sent for notes: NOTES");
-        {                                       /* ... and a factory sound that uses it (MY SAMPLE n is CHOP, SAMPLER n is NOTES) */
-            uint32_t pc = preset_named(E_SAMPLE, 2), ps = preset_named(E_SAMPLE, 2);
-            uint32_t q;
-            for (q = 0; q < NPRESET; q++)       /* the two factory sounds that play MY 3: one for chopping, one for notes */
-                if (PRESETS[q].engine == E_SAMPLE && PRESETS[q].s[0] == 2)
-                    { if (PRESETS[q].s[1] == 0) pc = q; else ps = q; }
+        {                                       /* ... and a factory sound that uses it (MY SAMPLE 3) */
+            uint32_t pc = preset_named(E_SAMPLE, 2);
             usr_hdr[2].rsv[1] = 3u | (2u << 8);
             sound_preset(5, pc);
             CHECK(prj.snd[5].p[P_SRC] == 2 && prj.snd[5].p[P_SMODE] == 1 && sound_is_preset(5), "23. preset on a notes sound: NOTES, still a preset (%d)", prj.snd[5].p[P_SMODE]);
             usr_hdr[2].rsv[1] = 3u | (1u << 8);
-            sound_preset(5, ps);
+            sound_preset(5, pc);
             CHECK(prj.snd[5].p[P_SMODE] == 0 && sound_is_preset(5), "23. preset on a chop sound: CHOP (%d)", prj.snd[5].p[P_SMODE]);
             usr_hdr[2].rsv[1] = 3u;
             sound_preset(5, pc);
-            CHECK(prj.snd[5].p[P_SMODE] == 0 && sound_is_preset(5), "23. preset on a sound with no mode: the preset's own (%d)", prj.snd[5].p[P_SMODE]);
-            sound_preset(5, ps);
-            CHECK(prj.snd[5].p[P_SMODE] == 1 && sound_is_preset(5), "23. ... SAMPLER n is NOTES (%d)", prj.snd[5].p[P_SMODE]);
+            CHECK(prj.snd[5].p[P_SMODE] == 1 && sound_is_preset(5), "23. preset on a sound with no mode: the preset's own, NOTES (%d)", prj.snd[5].p[P_SMODE]);
         }
         usr_data[2] = usr_data[3] = 0;
         printf("23. SOURCE sets the mode a sound was sent for: ok\n");
@@ -957,6 +951,29 @@ int main(void)
             CHECK(smp_aud == 0, "24. ... and plays it once it has stopped");
         }
         printf("24. the sample editor's knobs speed up: ok\n");
+    }
+
+    {                                           /* 25. the slice count: slices set by hand stay; ARP held spaces them evenly */
+        uint32_t pg, found = 0;
+        fresh();
+        prj.snd[5].engine = E_SAMPLE; prj.snd[5].p[P_SMODE] = 0; cur_trk = 5;
+        prj.sed[5].start = 0; prj.sed[5].end = 60000; prj.sed[5].pad = 8; prj.sed[5].manual = 1;
+        for (i = 0; i < 16u; i++) prj.sed[5].sl[i] = (uint16_t)(i < 8u ? i * i * 900u : 60000u);
+        set_page(PG_SOUND);
+        for (pg = 0; pg < 8u; pg++) { snd_page = (uint8_t)pg; if (sp_at(5, snd_page) == SP_CHOP) { found = 1; break; } }
+        CHECK(found, "25. the CHOP page is there");
+        if (found) {
+            uint16_t keep = prj.sed[5].sl[3];
+            knob(2, -1);
+            CHECK(sed_n(&prj.sed[5]) == 7 && prj.sed[5].sl[3] == keep && prj.sed[5].sl[7] == 60000u && prj.sed[5].manual, "25. one slice fewer: the others stay (%u slices, slice 4 at %u)", sed_n(&prj.sed[5]), prj.sed[5].sl[3]);
+            knob(2, 1);
+            CHECK(sed_n(&prj.sed[5]) == 8 && prj.sed[5].sl[3] == keep && prj.sed[5].sl[7] > prj.sed[5].sl[6] && prj.sed[5].sl[7] < 60000u, "25. one more: the last slice is cut in two (slice 8 at %u)", prj.sed[5].sl[7]);
+            arp_held = 1;
+            knob(2, 1);
+            arp_held = 0;
+            CHECK(!prj.sed[5].manual && sed_n(&prj.sed[5]) == 9, "25. ARP held: even again (%u slices, manual %u)", sed_n(&prj.sed[5]), prj.sed[5].manual);
+        }
+        printf("25. the slice count keeps slices set by hand: ok\n");
     }
 
     printf("ui_test: %s\n", fails ? "FAILED" : "passed");

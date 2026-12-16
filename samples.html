@@ -553,7 +553,7 @@ function addFiles(files) {
     let skipped = 0;
     for (const f of Array.from(files)) {
         if (items.length >= MAX_ITEMS) { skipped++; continue; }
-        const it = { id: nextId++, file: f, fileName: f.name, name: K.nameFromFile(f.name), rate: K.RATE, norm: true, alias: false, mode: 0, slot: -1, src: null, ab: null,
+        const it = { id: nextId++, file: f, fileName: f.name, name: K.nameFromFile(f.name), rate: K.RATE, norm: true, alias: false, mode: 2, slot: -1, src: null, ab: null,
                      prep: null, error: null, state: "loading", msg: "", msgCls: "", progress: 0, drawn: undefined };
         it.slot = freeSlot();
         items.push(it);
@@ -613,13 +613,13 @@ function buildItem(it) {
         '<label>Name<input class="name" type="text" maxlength="11" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>' +
         '<label>Rate<select class="rate"></select></label>' +
         '<label class="chk"><input type="checkbox" class="norm" checked> Normalise</label>' +
-        '<label>Plays as<select class="mode" title="What the SOURCE knob sets the track to when it picks this sound"><option value="0">leave the track as it is</option><option value="1">Chop (slices)</option><option value="2">Notes (keys)</option></select></label>' +
+        '<label class="chk" title="Tick it for a loop to be cut into slices; otherwise the sound is played as notes. The SOURCE knob sets the track to match."><input type="checkbox" class="chop"> Chop (slices)</label>' +
         '<label class="chk" title="No low-pass filter before the rate is lowered: the sound folds back on itself (aliasing), as on old samplers"><input type="checkbox" class="alias"> Aliasing (no filter)</label>' +
         '<div class="btns"><button type="button" class="play small"></button><button type="button" class="rm small danger">Remove</button></div></div></div>' +
         '<div class="bar" hidden><i></i></div><div class="imsg" role="status" aria-live="polite"></div>';
     const q = s => li.querySelector(s);
     it.el = { li, fname: q(".fname"), state: q(".state"), canvas: q(".wave"), info: q(".info"), kept: q(".kept i"), keptnote: q(".keptnote"),
-              slot: q("select.slot"), name: q("input.name"), rate: q("select.rate"), norm: q("input.norm"), alias: q("input.alias"), mode: q("select.mode"), play: q(".play"), rm: q(".rm"), bar: q(".bar"), barfill: q(".bar i"), msg: q(".imsg") };
+              slot: q("select.slot"), name: q("input.name"), rate: q("select.rate"), norm: q("input.norm"), alias: q("input.alias"), chop: q("input.chop"), play: q(".play"), rm: q(".rm"), bar: q(".bar"), barfill: q(".bar i"), msg: q(".imsg") };
     it.el.fname.textContent = it.fileName;
     it.el.slot.onchange = () => { setSlot(it, +it.el.slot.value); };
     it.el.name.value = it.name;
@@ -632,7 +632,7 @@ function buildItem(it) {
     it.el.rate.onchange = () => { it.rate = +it.el.rate.value; changed(it); rebuild(it); };
     it.el.norm.onchange = () => { it.norm = it.el.norm.checked; changed(it); rebuild(it); };
     it.el.alias.onchange = () => { it.alias = it.el.alias.checked; changed(it); rebuild(it); };
-    it.el.mode.onchange = () => { it.mode = +it.el.mode.value; changed(it); };
+    it.el.chop.onchange = () => { it.mode = it.el.chop.checked ? 1 : 2; changed(it); };
     it.el.play.onclick = () => togglePlay(it);
     it.el.rm.onclick = () => removeItem(it);
     $("items").appendChild(li);
@@ -678,8 +678,8 @@ function updateItem(it) {
     });
     e.norm.checked = it.norm;
     e.norm.disabled = sending || it.state === "loading";
-    e.mode.value = String(it.mode);
-    e.mode.disabled = sending || it.state === "loading";
+    e.chop.checked = it.mode === 1;
+    e.chop.disabled = sending || it.state === "loading";
     e.alias.checked = it.alias;
     e.alias.disabled = sending || it.state === "loading";
     e.rate.value = String(it.rate);
