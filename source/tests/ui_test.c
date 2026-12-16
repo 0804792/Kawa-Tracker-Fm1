@@ -933,6 +933,32 @@ int main(void)
         printf("23. SOURCE sets the mode a sound was sent for: ok\n");
     }
 
+    {                                           /* 24. the sample editor's knobs speed up when they are turned fast */
+        uint32_t ms0 = fm1_ms;
+        int32_t a, b, c;
+        fresh();
+        prj.snd[5].engine = E_SAMPLE;
+        prj.sed[5].start = 0; prj.sed[5].end = 65535; prj.sed[5].gain = 0;
+        fm1_ms = ms0 + 1000u;  smp_edit_turn(5, 0, 1); a = prj.sed[5].start;      /* a slow click */
+        fm1_ms += 50u;         smp_edit_turn(5, 0, 1); b = prj.sed[5].start - a;  /* a click 50 ms later */
+        fm1_ms += 10u;         smp_edit_turn(5, 0, 1); c = prj.sed[5].start - a - b;   /* a click 10 ms later */
+        CHECK(a == 128 && b == 512 && c == 2048, "24. slow 128, medium 512, fast 2048 (%d %d %d)", a, b, c);
+        prj.sed[5].start = 0; prj.sed[5].gain = 0;
+        fm1_ms += 1000u;       smp_edit_turn(5, 3, 1);
+        CHECK(prj.sed[5].gain == 128, "24. LOOP START has its own timing (%u)", prj.sed[5].gain);
+        {                                       /* the sound plays once, after the knob stops */
+            sq_play = 0; page = PG_SOUND;
+            smp_aud = 0;
+            smp_edit_turn(5, 0, 1); smp_edit_turn(5, 0, 1); smp_edit_turn(5, 0, 1);
+            CHECK(smp_aud == 1, "24. the knob asks for one audition (%u)", smp_aud);
+            fm1_ms += 100u; ui_tick();
+            CHECK(smp_aud == 1, "24. ... not while it is still turning");
+            fm1_ms += 150u; ui_tick();
+            CHECK(smp_aud == 0, "24. ... and plays it once it has stopped");
+        }
+        printf("24. the sample editor's knobs speed up: ok\n");
+    }
+
     printf("ui_test: %s\n", fails ? "FAILED" : "passed");
     return fails != 0;
 }

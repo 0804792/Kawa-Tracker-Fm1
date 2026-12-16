@@ -2668,16 +2668,27 @@ static void chop_edit_turn(uint32_t t, uint32_t i, int32_t d)   /* CHOP: K1 K2 m
     touched();
 }
 
+static uint32_t smp_knob_ms[4], smp_aud_ms;
+static uint8_t smp_aud, smp_aud_t;
+static int32_t smp_step(uint32_t i)             /* the faster a knob turns the bigger the step: a slow click 128 (0.2 %), a quick spin 2048 (3 %) */
+{
+    uint32_t dt = fm1_ms - smp_knob_ms[i & 3u];
+    smp_knob_ms[i & 3u] = fm1_ms;
+    return dt < 30u ? 2048 : dt < 80u ? 512 : 128;
+}
 static void smp_edit_turn(uint32_t t, uint32_t i, int32_t d)   /* SAMPLE EDIT (notes): K1 START, K2 END, K3 LOOP, K4 LOOP START */
 {
     sedit_t *se = &prj.sed[t];
-    if (i == 0u) se->start = (uint16_t)clampi((int32_t)se->start + d * 128, 0, 65535);
-    else if (i == 1u) se->end = (uint16_t)clampi((int32_t)se->end + d * 128, 0, 65535);
+    if (i == 0u) se->start = (uint16_t)clampi((int32_t)se->start + d * smp_step(i), 0, 65535);
+    else if (i == 1u) se->end = (uint16_t)clampi((int32_t)se->end + d * smp_step(i), 0, 65535);
     else if (i == 2u) prj.snd[t].pad = (uint8_t)((prj.snd[t].pad & 3u) | (uint32_t)clampi((int32_t)SND_LOOP(t) + d, 0, 2) << 2);
-    else se->gain = (uint16_t)clampi((int32_t)se->gain + d * 128, 0, 65535);
+    else se->gain = (uint16_t)clampi((int32_t)se->gain + d * smp_step(i), 0, 65535);
     sed_fix(se);
-    if (!sq_play && i != 2u)                    /* hear it: the sound from its start */
-        try_note(t, 60u, 12, 0, 0);
+    if (!sq_play && i != 2u) {                  /* hear it: the sound from its start, once the knob has stopped (ui_tick) */
+        smp_aud = 1;
+        smp_aud_t = (uint8_t)t;
+        smp_aud_ms = fm1_ms;
+    }
     touched();
 }
 
@@ -3763,6 +3774,10 @@ static void app_init(void)
 static void ui_tick(void)                       /* what the panel keeps up with, apart from the keys and the screen */
 {
     static uint32_t scan_ms;
+    if (smp_aud && fm1_ms - smp_aud_ms > 200u) {   /* the sample editor's knob has stopped: play the sound once */
+        smp_aud = 0;
+        if (!sq_play && page == PG_SOUND && smp_aud_t < NTRK) try_note(smp_aud_t, 60u, 12, 0, 0);
+    }
     if (pre_cand != 0xFF && (page != PG_SOUND || sp_at(trk(), snd_page) != SP_SON1 || trk() != pre_cand_t || fm1_ms - pre_cand_ms > 8000u))
         pre_cand = 0xFF;                        /* (the factory sound shown: dropped when the page, the track or the time moves on) */
     if (fm1_ms - scan_ms > 700u) {              /* (the first-start hint: nothing written anywhere) */
