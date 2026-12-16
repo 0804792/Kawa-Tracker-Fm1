@@ -4,25 +4,62 @@
 # budget: the most bytes of sound all the presets may take together (8-bit mu-law, 1 byte a sample).
 #         The firmware image has room for about 200000 with the breaks gone (check the build's size line).
 # max:    the most presets (the firmware's source list is 16 MY + this, at most 127).
-budget 131072
+budget 170000
 max 64
 #
-# file           name (11 characters at most)   rate: Hz from 2000 to 48000, or original
+# file           name (11 characters at most)   rate: Hz from 2000 to 48000, or original   [loop]
+#                (loop after the rate: a sound made to loop - kept whole, no fade at its end - so turn LOOP on for it)
 #                (the name goes on the screen; the order here is the order of the source list)
-kick1.wav      KICK 1      11025
-kick2.wav      KICK 2      11025
-snare1.wav     SNARE 1     16000
-snare2.wav     SNARE 2     16000
-clap.wav       CLAP        16000
-hat_c.wav      HAT C       16000
-hat_o.wav      HAT O       16000
-tom_lo.wav     TOM LO      8000
-tom_hi.wav     TOM HI      8000
-rim.wav        RIM         16000
-cowbell.wav    COWBELL     11025
-shaker.wav     SHAKER      16000
-conga.wav      CONGA       8000
-bass_sub.wav   BASS SUB    8000
-bass_saw.wav   BASS SAW    8000
-epiano.wav     EPIANO      11025
-pluck.wav      PLUCK       11025
+
+# Drums, from GeneralUser GS 2.0.3 (S. Christian Collins; free for any music use): the soundfont's drum kits, chosen as the closest to a
+# TR-707 (the first fourteen keep their places: kicks, snares, clap, hats, toms, rim, cowbell, tambourine, crash). Rates are low on purpose:
+# kicks and toms very low, snares between, the bright sounds higher.
+drum_bd1.wav        BD 1       8000
+drum_bd2.wav        BD 2       8000
+drum_sd1.wav        SNARE 1    14000
+drum_sd2.wav        SNARE 2    14000
+drum_clap.wav       CLAP       16000
+drum_hat_c.wav      HAT C      22050
+drum_hat_o.wav      HAT O      16000
+drum_tom_lo.wav     TOM LO     6000
+drum_tom_hi.wav     TOM HI     6000
+drum_rim.wav        RIM        16000
+drum_cowbell.wav    COWBELL    16000
+drum_tamb.wav       TAMB       22050
+drum_tom_mid.wav    TOM MID    6000
+drum_crash.wav      CRASH      16000
+drum_ride.wav       RIDE       16000
+drum_ridebell.wav   RIDE BELL  16000
+
+# Instruments: GeneralUser GS (S. Christian Collins; free for any music use), see README.txt. Each is stored as C4 = as recorded.
+# Struck and plucked sounds (they die away by themselves):
+inst_piano.wav      PIANO      8000
+inst_epiano.wav     E PIANO    8000
+inst_nylon.wav      NYLON GTR  8000
+inst_musicbox.wav   MUSIC BOX  11025
+inst_vibes.wav      VIBES      8000
+inst_marimba.wav    MARIMBA    8000
+inst_orchhit.wav    ORCH HIT   11025
+inst_upright_pz.wav UPRIGHT PZ 8000
+inst_cello_pz.wav   CELLO PZ   8000
+inst_violin_pz.wav  VIOLIN PZ  11025
+inst_synbass1.wav   SYNBASS 1  8000
+inst_synbass2.wav   SYNBASS 2  8000
+inst_stab.wav       MINOR STAB 11025
+
+# Held sounds, made to loop (LOOP on):
+inst_organ.wav      ORGAN      8000 loop
+inst_stringpad.wav  STRING PAD 8000 loop
+inst_choir.wav      CHOIR      8000 loop
+inst_fifthpad.wav   5TH PAD    8000 loop
+inst_violin.wav     VIOLIN     11025 loop
+inst_cello.wav      CELLO      8000 loop
+inst_upright_bow.wav UPRIGHT    8000 loop
+
+# Waveforms: one cycle of 32 samples at 8372 Hz is C4; noise is white (all loop):
+wave_sine.wav       SINE       8372 loop
+wave_tri.wav        TRIANGLE   8372 loop
+wave_square.wav     SQUARE     8372 loop
+wave_pulse25.wav    PULSE 25   8372 loop
+wave_saw.wav        SAW        8372 loop
+wave_noise.wav      NOISE      8000 loop

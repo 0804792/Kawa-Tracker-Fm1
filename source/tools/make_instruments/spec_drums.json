@@ -1,0 +1,18 @@
+[
+ {"name":"drum_bd1","kit":0,"sample":"Standard Kick 2","dur":0.25,"rate":8000},
+ {"name":"drum_bd2","kit":8,"sample":"Room Kick","dur":0.4,"rate":8000},
+ {"name":"drum_sd1","kit":25,"sample":"TR-909 Snare 1","dur":0.25,"rate":14000},
+ {"name":"drum_sd2","kit":24,"sample":"Electric Snare","dur":0.3,"rate":14000},
+ {"name":"drum_clap","kit":24,"sample":"Synth Hand Clap","dur":0.3,"rate":16000},
+ {"name":"drum_hat_c","kit":0,"sample":"Hi-Hat Closed Hard","dur":0.12,"rate":22050},
+ {"name":"drum_hat_o","kit":0,"sample":"Hi-Hat Open","dur":0.3,"rate":16000},
+ {"name":"drum_tom_lo","kit":8,"sample":"Room Tom 1","key":45,"dur":0.5,"rate":6000},
+ {"name":"drum_tom_mid","kit":8,"sample":"Room Tom 2","key":47,"dur":0.45,"rate":6000},
+ {"name":"drum_tom_hi","kit":8,"sample":"Room Tom 2","key":50,"dur":0.4,"rate":6000},
+ {"name":"drum_rim","kit":0,"sample":"Jazz Rim Shot","dur":0.15,"rate":16000},
+ {"name":"drum_cowbell","kit":0,"sample":"Cowbell","dur":0.25,"rate":16000},
+ {"name":"drum_tamb","kit":0,"sample":"Tambourine","dur":0.25,"rate":22050},
+ {"name":"drum_crash","kit":0,"sample":"Crash Cymbal","dur":0.7,"rate":16000},
+ {"name":"drum_ride","kit":0,"sample":"Ride Cymbal","dur":0.6,"rate":16000},
+ {"name":"drum_ridebell","kit":0,"sample":"Ride Bell","dur":0.4,"rate":16000}
+]

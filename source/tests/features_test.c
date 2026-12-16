@@ -238,8 +238,12 @@ int main(void)
         const smpv_t *v;
         const uint8_t *pd;
         uint32_t len, pr, a, b, f;
-        smp_source(NUSR, &pd, &len, &pr);
-        prj.snd[5].p[P_SRC] = (int8_t)NUSR;
+        uint32_t longest = 0;                       /* (the longest factory sound, so the slow steps of FIT 4 are not a few frames) */
+        for (uint32_t i = 0; i < PRE_N; i++)
+            if (PRE_OFF[i + 1u] - PRE_OFF[i] > PRE_OFF[longest + 1u] - PRE_OFF[longest])
+                longest = i;
+        smp_source(NUSR + longest, &pd, &len, &pr);
+        prj.snd[5].p[P_SRC] = (int8_t)(NUSR + longest);
         prj.snd[5].p[P_SMODE] = 0;
         prj.snd[5].p[P_LEN] = 11;
         prj.snd[5].p[P_STUNE] = 0;

@@ -36,6 +36,37 @@ def mulaw_table():                              # as the importer and the firmwa
     return np.clip(np.round(x * 32767), -32767, 32767).astype(int)
 
 
+def prepare(path, rate, loop=False):
+    """as ks.prepare (mono, resampled, the silence before it cut, normalised, a short fade, 8-bit mu-law), but the low-pass before
+    going down is a proper one (windowed sinc), and a loop sound keeps its start and its end as they are"""
+    a, sr = ks.load(path)
+    if rate == 0:
+        rate = min(ks.RATE_MAX, max(ks.RATE_MIN, int(round(sr))))
+    if sr != rate:
+        if sr > rate:
+            half = int(8 * sr / rate)
+            n = np.arange(-half, half + 1)
+            h = np.sinc(0.9 * rate / sr * n) * np.kaiser(2 * half + 1, 8.0)
+            a = np.convolve(a, h / h.sum(), mode="same")
+        t = np.arange(0, int(len(a) * rate / sr)) * sr / rate
+        a = np.interp(t, np.arange(len(a)), a)
+    if not loop:
+        nz = np.nonzero(np.abs(a) > 0.003)[0]
+        if len(nz):
+            a = a[nz[0]:]
+    a = a[:ks.CAP]
+    if len(a) < 64:
+        raise SystemExit(f"{path}: too short")
+    peak = np.max(np.abs(a))
+    if peak > 0:
+        a = a * (0.95 / peak)
+    n = len(a)
+    if not loop:
+        fade = min(64, n // 4)
+        a[n - fade:] *= np.linspace(1, 0, fade)
+    return ks.mulaw(a).tobytes(), rate
+
+
 def read_manifest(path):
     budget, mx, items = 131072, 64, []
     for n, line in enumerate(path.read_text().splitlines(), 1):
@@ -48,13 +79,16 @@ def read_manifest(path):
         elif w[0] == "max" and len(w) == 2:
             mx = int(w[1])
         elif len(w) >= 3 and w[0].lower().endswith(".wav"):
+            loop = w[-1].lower() == "loop"              # "loop" after the rate: a sound made to loop (no silence cut, no fade at the end)
+            if loop:
+                w = w[:-1]
             name = " ".join(w[1:-1]).upper()
             if len(name) > 11 or not name.isascii() or '"' in name or "\\" in name:
                 raise SystemExit(f"{path.name}:{n}: the name {name!r} must be 11 ASCII characters at most")
             rate = 0 if w[-1] == "original" else int(w[-1])
             if rate and not ks.RATE_MIN <= rate <= ks.RATE_MAX:
                 raise SystemExit(f"{path.name}:{n}: the rate must be from {ks.RATE_MIN} to {ks.RATE_MAX} Hz, or original")
-            items.append((w[0], name, rate))
+            items.append((w[0], name, rate, loop))
         else:
             raise SystemExit(f"{path.name}:{n}: cannot read this line: {line}")
     return budget, mx, items
@@ -73,11 +107,11 @@ def main():
         raise SystemExit(f"{len(items)} presets: the source list holds {SRC_LIMIT - FIRST} at most")
     names = set()
     sounds = []
-    for f, name, rate in items:
+    for f, name, rate, loop in items:
         if name in names:
             raise SystemExit(f"two presets are called {name}")
         names.add(name)
-        data, r = ks.prepare(a.dir / f, rate, True)
+        data, r = prepare(a.dir / f, rate, loop)
         sounds.append((name, r, data))
     total = sum(len(d) for _, _, d in sounds)
     print(f"{'name':<12}{'rate':>7}{'bytes':>8}{'seconds':>9}")

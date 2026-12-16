@@ -14,9 +14,10 @@ tmp=$(mktemp -d)
 python3 tools/gen_presets.py --out "$tmp/h.h" >/dev/null
 cmp -s "$tmp/h.h" firmware/gen/kawa_presets.h || { echo "firmware/gen/kawa_presets.h is not what presets/ makes: run tools/gen_presets.py"; exit 1; }
 cp presets/*.wav "$tmp/"
-sed 's/^budget .*/budget 40000/' presets/presets.txt > "$tmp/presets.txt"
+total=$(sed -n 's/^#define PRE_BYTES \([0-9]*\)u.*/\1/p' firmware/gen/kawa_presets.h)
+sed "s/^budget .*/budget $((total - 1000))/" presets/presets.txt > "$tmp/presets.txt"
 if python3 tools/gen_presets.py --dir "$tmp" --out "$tmp/x.h" >/dev/null 2>"$tmp/err"; then echo "over the budget, and accepted"; exit 1; fi
-grep -q "over the budget by 7048 bytes" "$tmp/err" || { cat "$tmp/err"; exit 1; }
+grep -q "over the budget by 1000 bytes" "$tmp/err" || { cat "$tmp/err"; exit 1; }
 sed 's/^max .*/max 5/' presets/presets.txt > "$tmp/presets.txt"
 if python3 tools/gen_presets.py --dir "$tmp" --out "$tmp/x.h" >/dev/null 2>"$tmp/err"; then echo "over the count, and accepted"; exit 1; fi
 grep -q "limit (max) is 5" "$tmp/err" || { cat "$tmp/err"; exit 1; }
