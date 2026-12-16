@@ -1,6 +1,7 @@
 """the drum sounds of the factory set, from GeneralUser GS's drum kits: python3 mk_drums.py OUTDIR spec_drums.json
 (GUGS_SF2=/path/GeneralUser-GS.sf2).  A spec line: name, kit (the preset number of the kit), sample (its name in the soundfont),
-dur (seconds kept), rate (Hz it is stored at), key (optional: the drum key to play it from; toms are one sample on three keys)."""
+dur (seconds kept), rate (Hz it is stored at), key (optional: the drum key to play it from; toms are one sample on three keys),
+hp (optional: a high-pass in Hz), fade (optional: seconds of fade at the end)."""
 import sys, os, json, wave
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -52,6 +53,13 @@ for spec in json.load(open(sys.argv[2])):
         raise SystemExit('not found: ' + spec['sample'])
     a, sr, nm = r
     x = resample(a[:int(spec['dur'] * sr)], sr, spec['rate'])
+    if spec.get('hp'):                           # hp: a high-pass (Hz) to take out the DC and the rumble of a noisy sample
+        a1 = np.exp(-2 * np.pi * spec['hp'] / spec['rate']); y = np.zeros_like(x); px = py = 0.0
+        for i, v in enumerate(x):
+            py = a1 * (py + v - px); px = v; y[i] = py
+        x = y.astype(np.float32)
+    if spec.get('fade'):                         # fade: seconds of a smooth fade to nothing at the end (no click where the sample stops)
+        n = min(len(x), int(spec['fade'] * spec['rate'])); x[len(x) - n:] *= (0.5 + 0.5 * np.cos(np.pi * np.arange(n) / max(1, n))).astype(np.float32)
     x = x / max(1e-9, np.abs(x).max()) * 0.95
     with wave.open(f"{sys.argv[1]}/{spec['name']}.wav", 'wb') as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(spec['rate'])

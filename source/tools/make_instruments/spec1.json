@@ -1,6 +1,7 @@
 [
  {"type":"decay","name":"piano","prog":0,"knat":60,"dur":0.5,"rate":8000},
- {"type":"decay","name":"epiano","prog":4,"knat":64,"dur":0.5,"rate":8000,"minlen":2000,"ext":0.3},
+ {"type":"decay","name":"epiano_dx","prog":5,"knat":62,"dur":0.5,"rate":8000,"minlen":20000},
+ {"type":"decay","name":"epiano_rh","prog":4,"knat":60,"dur":0.45,"rate":8000,"minlen":5000},
  {"type":"decay","name":"nylon","prog":24,"knat":60,"dur":0.4,"rate":8000},
  {"type":"decay","name":"musicbox","prog":10,"knat":72,"dur":0.4,"rate":11025},
  {"type":"decay","name":"vibes","prog":11,"knat":60,"dur":0.5,"rate":8000},
@@ -13,10 +14,9 @@
  {"type":"loop","name":"stringpad","prog":50,"knat":60,"dur":0.4,"rate":8000},
  {"type":"loop","name":"choir","prog":52,"knat":60,"dur":0.4,"rate":8000},
  {"type":"loop","name":"fifthpad","prog":86,"knat":60,"dur":0.4,"rate":8000},
- {"type":"loop","name":"violin","prog":40,"knat":72,"dur":0.4,"rate":11025},
  {"type":"loop","name":"cello","prog":42,"knat":48,"dur":0.4,"rate":8000},
- {"type":"loop","name":"upright_bow","prog":43,"knat":48,"dur":0.4,"rate":8000},
  {"type":"synth","name":"synbass1","prog":38,"pat":"Ramp","voices":[[0,0]],"dur":0.35,"rate":8000,"fc0":3200,"fc1":220,"tau_f":0.09,"q":2.2,"tau_a":0.5},
- {"type":"synth","name":"synbass2","prog":39,"pat":"","voices":[[0,0]],"dur":0.3,"rate":8000,"fc0":2600,"fc1":300,"tau_f":0.06,"q":5.0,"tau_a":0.4},
- {"type":"synth","name":"stab","prog":81,"pat":"","voices":[[0,-6],[0,6],[3,-6],[3,6],[7,-6],[7,6],[12,0]],"dur":0.3,"rate":11025,"fc0":7000,"fc1":1200,"tau_f":0.08,"q":1.3,"tau_a":0.11}
+ {"type":"synth","name":"stab","prog":81,"pat":"","voices":[[0,-6],[0,6],[3,-6],[3,6],[7,-6],[7,6],[12,0]],"dur":0.3,"rate":11025,"fc0":7000,"fc1":1200,"tau_f":0.08,"q":1.3,"tau_a":0.11},
+ {"type":"loop","name":"violin1","prog":40,"knat":60,"dur":0.5,"rate":11025},
+ {"type":"loop","name":"violin2","prog":41,"knat":60,"dur":0.5,"rate":11025}
 ]
