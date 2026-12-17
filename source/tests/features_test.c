@@ -574,6 +574,33 @@ int main(void)
         CHECK(rv.tail > base.tail * 1.2, "10. key reverb 15: the tail is not more than the kit's (%g, %g)", rv.tail, base.tail);
         printf("10. a copy of a kit: a key's level, tune, pan, echo and reverb: %s\n", fails ? "NO" : "ok");
     }
+    /* 11. a factory sample: its loop, ALIAS and edit start again with the sound, an edit shows the '*', a chop sound has its markers, a loop sound LOOP on */
+    {
+        uint32_t k, worm = 0, organ = 0;
+        for (k = 0; k < NPRESET; k++) {
+            if (!strcmp(PRESETS[k].name[0], "WORM")) worm = k;
+            if (!strcmp(PRESETS[k].name[0], "ORGAN")) organ = k;
+        }
+        CHECK(worm && organ, "11. WORM and ORGAN are factory sounds");
+        fresh();
+        sound_preset(2, preset_first(E_SAMPLE));
+        CHECK(sound_is_preset(2), "11. a factory sound just chosen has a star");
+        prj.snd[2].pad = 4u;                    /* LOOP on, as a user sets it */
+        CHECK(!sound_is_preset(2), "11. a loop set by hand: no '*'");
+        prj.sed[2].gain = 9000; prj.sed[2].start = 100; prj.sed[2].rev = 1;
+        sound_preset(2, preset_first(E_SAMPLE) + 1u);
+        CHECK(sound_is_preset(2) && prj.snd[2].pad == 0 && prj.sed[2].gain == 0 && prj.sed[2].start == 0 && !prj.sed[2].rev, "11. another factory sound: the loop and the edit start again (pad %u, loop start %u)", prj.snd[2].pad, prj.sed[2].gain);
+        sound_preset(2, organ);
+        CHECK(sound_is_preset(2) && ((prj.snd[2].pad >> 2) & 3u) == 1u, "11. ORGAN: LOOP on (pad %u)", prj.snd[2].pad);
+        prj.sed[2].end = 50000;
+        CHECK(!sound_is_preset(2), "11. an edit of the end: '*'");
+        sound_preset(2, worm);
+        CHECK(sound_is_preset(2) && prj.sed[2].manual && sed_n(&prj.sed[2]) == 5 && prj.sed[2].sl[0] == 0 && prj.sed[2].sl[1] > 8000u && prj.snd[2].p[P_SMODE] == 0 && note_mode(2) == NM_SLICE,
+              "11. WORM: a chop sound, %u slices, markers from 0", sed_n(&prj.sed[2]));
+        sound_preset(2, preset_first(E_SAMPLE));
+        CHECK(!prj.sed[2].manual && sed_n(&prj.sed[2]) == 16 && sound_is_preset(2) && prj.snd[2].p[P_SMODE] == 1, "11. back to a note sound with 16 even slices");
+        printf("11. a factory sample: loop and edit start again, the star, WORM's markers: %s\n", fails ? "NO" : "ok");
+    }
     /* the SLICE engine's first sound chops (the markers and the slice keys), the SAMPLER's plays the notes */
     prj_new();
     sound_preset(2, preset_first(E_SAMPLE));

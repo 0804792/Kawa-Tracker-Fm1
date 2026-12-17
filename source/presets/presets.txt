@@ -4,7 +4,7 @@
 # budget: the most bytes of sound all the presets may take together (8-bit mu-law, 1 byte a sample).
 #         The firmware image has room for about 200000 with the breaks gone (check the build's size line).
 # max:    the most presets (the firmware's source list is 16 MY + this, at most 127).
-budget 175000
+budget 190000
 max 64
 #
 # file           name (11 characters at most)   rate: Hz from 2000 to 48000, or original   [loop]
@@ -32,7 +32,7 @@ drum_ride.wav       RIDE       22050
 inst_piano.wav      PIANO      8000
 inst_epiano_dx.wav DX E PIANO 8000
 inst_epiano_rh.wav RHODES     8000
-inst_nylon.wav      NYLON GTR  8000
+inst_nylon.wav      NYLON GTR  8000 trim
 inst_musicbox.wav   MUSIC BOX  11025
 inst_vibes.wav      VIBES      8000
 inst_marimba.wav    MARIMBA    8000
@@ -52,9 +52,6 @@ inst_violin1.wav    VIOLIN 1   11025 loop
 inst_violin2.wav    VIOLIN 2   11025 loop
 inst_cello.wav      CELLO      8000 loop
 
-# Your own samples (the worm, an 808 kick; a long low kick is stored at 2000 Hz):
-sample_worm.wav     WORM       11025
-sample_808bd.wav    808 BD     2000
-
-# Noise (white; loops):
-wave_noise.wav      NOISE      8000 loop
+# Your own samples (the worm, a chop sound with markers at its hits; an 808 kick):
+sample_worm.wav     WORM       16000 chop
+sample_808bd.wav    808 BD     6000

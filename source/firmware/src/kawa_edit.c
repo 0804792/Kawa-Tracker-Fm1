@@ -80,7 +80,25 @@ static int32_t smp_mode_for(int32_t src, int32_t dflt)   /* a MY sound sent for 
     return dflt;
 }
 
-static void sound_preset(uint32_t t, uint32_t k)   /* a factory sound: SOUND and the envelope (the rest stays) */
+static void sed_reset(sedit_t *e);
+/* a factory sound's sample as it starts: whole, no loop; a chop sound with its markers; a made-to-loop sound with LOOP on */
+static void preset_sample(const preset_t *pr, sedit_t *e, uint8_t *pad)
+{
+    int32_t i = pr->s[0] - (int32_t)NUSR;
+    uint32_t k;
+    sed_reset(e);
+    *pad = 0;
+    if (pr->engine != E_SAMPLE || i < 0 || i >= (int32_t)PRE_N)
+        return;
+    if (PRE_LOOP[i]) *pad = 4;                  /* (bits 2-3: LOOP forward) */
+    if (PRE_NSL[i]) {
+        e->manual = 1;
+        e->pad = PRE_NSL[i];
+        for (k = 0; k < 16u; k++)
+            e->sl[k] = PRE_SL[i][k];
+    }
+}
+static void sound_preset(uint32_t t, uint32_t k)   /* a factory sound: SOUND and the envelope; a sample's edit and loop start again (the rest stays) */
 {
     const preset_t *pr = &PRESETS[k % NPRESET];
     uint32_t i;
@@ -94,8 +112,10 @@ static void sound_preset(uint32_t t, uint32_t k)   /* a factory sound: SOUND and
         prj.snd[t].p[P_ATT + i] = pr->env[i];
     if (pr->engine == E_FM)
         fm_patch_load(t);
-    if (pr->engine == E_SAMPLE)
+    if (pr->engine == E_SAMPLE) {
         prj.snd[t].p[P_SMODE] = (int8_t)smp_mode_for(prj.snd[t].p[P_SRC], prj.snd[t].p[P_SMODE]);
+        preset_sample(pr, &prj.sed[t], &prj.snd[t].pad);
+    }
     sound_build(t);
 }
 static int sound_is_preset(uint32_t t)          /* the sound is still its preset (no '*') */
@@ -111,6 +131,13 @@ static int sound_is_preset(uint32_t t)          /* the sound is still its preset
     for (i = 0; i < 4u; i++)
         if (prj.snd[t].p[P_ATT + i] != pr->env[i])
             return 0;
+    if (pr->engine == E_SAMPLE) {               /* the sample's edit, its loop and its ALIAS too */
+        sedit_t e;
+        uint8_t pad;
+        preset_sample(pr, &e, &pad);
+        if (prj.snd[t].pad != pad || memcmp(&prj.sed[t], &e, sizeof e))
+            return 0;
+    }
     if (pr->engine == E_FM)                     /* FM: its operators too (OPERATOR, OP ENV) */
         for (i = 0; i < 156u; i++)
             if (prj.fmp[i] != FM_PATCH[clampi(prj.snd[t].p[P_FMPAT], 0, FM_NPATCH - 1)][i])
