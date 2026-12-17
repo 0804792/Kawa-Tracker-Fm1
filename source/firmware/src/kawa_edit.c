@@ -102,6 +102,7 @@ static void sound_preset(uint32_t t, uint32_t k)   /* a factory sound: SOUND and
 {
     const preset_t *pr = &PRESETS[k % NPRESET];
     uint32_t i;
+    uint32_t was_smp = prj.snd[t].engine == E_SAMPLE;
     if (pr->engine != prj.snd[t].engine)
         ev_push(EV_KILL, t, 0, 0, 0, 0);        /* another engine: the old one's voices would never end */
     prj.snd[t].engine = pr->engine;
@@ -111,7 +112,7 @@ static void sound_preset(uint32_t t, uint32_t k)   /* a factory sound: SOUND and
     for (i = 0; i < 4u; i++)
         prj.snd[t].p[P_ATT + i] = pr->env[i];
     if (pr->engine != E_SAMPLE)
-        prj.snd[t].pad &= POLY_OK(pr->engine) ? 0x30u : 0u;   /* (a sample's loop and ALIAS do not go on to another engine; POLY stays) */
+        prj.snd[t].pad &= POLY_OK(pr->engine) ? (was_smp ? 0x30u : 0x3Fu) : 0u;   /* (a sample's loop and ALIAS do not go on to another engine; POLY and GATE stay) */
     if (pr->engine == E_FM)
         fm_patch_load(t);
     if (pr->engine == E_SAMPLE) {
@@ -1172,7 +1173,9 @@ static void prj_sanitize(void)                  /* a loaded project: nothing out
             s->pad &= 15u;
         }
         if (s->engine != E_SAMPLE)              /* (POLY, PULSE and WAVE: bits 4-5; a sample's loop and ALIAS are bits 0-3) */
-            s->pad &= POLY_OK(s->engine) ? 0x30u : 0u;
+            s->pad &= POLY_OK(s->engine) ? 0x3Fu : 0u;
+        if (POLY_OK(s->engine) && (s->pad & 15u) > 12u)   /* (the GATE: bits 0-3, 0..12) */
+            s->pad &= 0x30u;
         if (s->sat > 15u) s->sat = 0;           /* (0.5: the SAT send, in what 0.4 kept as padding) */
         for (i = 0; i < NPARAM; i++) {
             const pdesc_t *d = &PDESC[s->engine][i];

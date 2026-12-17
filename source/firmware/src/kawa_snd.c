@@ -183,6 +183,7 @@ typedef struct {
     uint8_t fxo, fxo_t, fxo_b, fxo_m, fxo_a;    /* the cells' EFFECT commands: set (bit 0 type, 1 A, 2 B, 3 MIX), then the values (A in eighths) */
     int8_t tb_tr, tb_vsl;                       /* its step's semitones, its volume slide */
     uint32_t tb_cnt;                            /* frames into its step */
+    uint32_t gt;                                /* GATE: frames until the note lets go (0: none) */
     fxs_t fx;
 } trk_t;
 static uint32_t vsl_k = 272u;                   /* a VSL unit per chunk: 65536 x CHUNK / the row's frames (seq_tempo) */
@@ -195,6 +196,7 @@ typedef struct {
     uint8_t stage, gate, vol, shape, crush;     /* the envelope's stage as the track's (0 off, 1 attack, 2 decay, 3 sustain, 4 release) */
     int32_t env, amp, pit, lp, dc;              /* the envelope (Q16), the gain now (Q15), the pitch (Q8 semitones), the tone and DC filters */
     uint32_t ph, age;                           /* the oscillator's phase; when it started (to steal the oldest) */
+    uint32_t gt;                                /* GATE: frames until this voice lets go (0: none) */
 } xv_t;
 #define NXV 3u
 static xv_t xv[NTRK][NXV];
@@ -243,6 +245,7 @@ static void xv_release(uint32_t t)               /* an OFF (or a stop): every vo
     for (k = 0; k < NXV; k++) {
         xv_t *x = &xv[t][k];
         x->gate = 0;
+        x->gt = 0;
         if (x->stage && x->stage < 4u) x->stage = 4;
     }
 }
@@ -455,6 +458,7 @@ static uint32_t smp_zero(const uint8_t *d, uint32_t len, uint32_t at)
     return at;
 }
 
+static uint32_t smp_gate;                      /* GATE on a slice hit: output frames it lasts (0: the MODE length), read by the next smp_on */
 static int32_t smp_extra;                       /* semitones added to the next smp_on (a black key on a slice track) */
 static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
 {
@@ -462,9 +466,11 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     const sedit_t *se = &prj.sed[t];
     smpv_t *v = &smp[t][smp_next[t]], *o = &smp[t][smp_next[t] ^ 1u];
     const uint8_t *d;
-    uint32_t len, rate, s0, s1, a, b, ratio, fit = 0, q = DUR_Q[clampi(p[P_LEN], 0, 12)], rev;
+    uint32_t gate, len, rate, s0, s1, a, b, ratio, fit = 0, q = DUR_Q[clampi(p[P_LEN], 0, 12)], rev;
     int32_t sv, semis = p[P_STUNE] + ((lv_mask >> t & 1u) ? lv_transpose : 0) + (trick(k, FX_PITCH, &sv) ? sv : 0) + smp_extra;
     smp_extra = 0;
+    gate = smp_gate;
+    smp_gate = 0;
     if (!smp_source((uint32_t)clampi(p[P_SRC], 0, SRC_N - 1), &d, &len, &rate))
         return;
     if (o->on)
@@ -529,6 +535,14 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
         if (!v->step) v->step = 1u;
     } else
         v->step = (((rate << SMP_Q) / 44100u) * (ratio >> 4)) >> 12;   /* the sample's rate, times the pitch */
+    if (gate) {                                 /* GATE in a chop: this long (tempo-synced) in place of the MODE's length; the end fades as any hit's */
+        uint32_t lim = (uint32_t)((uint64_t)gate * v->step);   /* (output frames x the step: the source frames, in the position's fixed point) */
+        if (v->hi - v->lo > lim) {
+            if (v->rev) v->lo = v->hi - lim;
+            else v->hi = v->lo + lim;
+            v->pos = v->rev ? v->hi : v->lo;
+        }
+    }
     v->step0 = v->step;
     smp_retune(v, tk[t].tb_tr);
     v->g = 0;
@@ -611,9 +625,10 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
     trk_t *v = &tk[t];
     const int8_t *p = prj.snd[t].p;
     const table_t *tb = &prj.tbl[t];
-    uint32_t e = prj.snd[t].engine, nm = note_mode(t), i, table = 0;
+    uint32_t e = prj.snd[t].engine, nm = note_mode(t), i, table = 0, gf = 0, gcell = 0;
     int32_t sv, pt = (int32_t)note << 8, old_pit = v->pitch;   /* (old_pit: an FM release's note) */
     if (note == NOTE_OFF) {
+        v->gt = 0;
         v->gate = 0;
         if (v->stage && v->stage < 4u) v->stage = 4;
         xv_release(t);
@@ -623,6 +638,12 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
         }
         return;
     }
+    {                                           /* GATE: the cell's, else the sound's own (PULSE, WAVE: the POLY page) */
+        uint32_t gq = trick(k, FX_GATE, &sv) ? (uint32_t)clampi(sv, 0, 64) : (POLY_OK(e) && nm == NM_NOTE ? GATE_Q[SND_GATE(t)] : 0u);
+        gf = (gq * g_rowlen) >> 2;
+        if (gq && gf < CHUNK * 2u) gf = CHUNK * 2u;
+        gcell = gq && trick(k, FX_GATE, &sv);
+    }
     if (POLY_OK(e) && nm == NM_NOTE && !tb_inner) {   /* POLY: the voice that sounds goes on by itself, with its own envelope */
         int32_t gv0;
         uint32_t poly = SND_POLY(t);
@@ -630,13 +651,14 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
         if (poly <= 1u && !glide0) {            /* one voice: the new note takes over, a chord's other notes stop (their gain ramps down in a chunk) */
             uint32_t q;
             for (q = 0; q < NXV; q++)
-                xv[t][q].stage = 0, xv[t][q].env = 0, xv[t][q].gate = 0;
+                xv[t][q].stage = 0, xv[t][q].env = 0, xv[t][q].gate = 0, xv[t][q].gt = 0;
         }
         if (poly > 1u && !glide0 && v->stage) {
             xv_t *x = xv_alloc(t, poly - 1u);
             x->stage = v->stage; x->gate = v->gate; x->vol = (uint8_t)(v->volq >> 16); x->shape = v->shape; x->crush = v->crush;
             x->env = v->env; x->amp = v->amp; x->pit = v->pitch + v->sweep; x->lp = v->lp; x->dc = v->dc; x->ph = v->ph;
             x->age = ++xv_age;
+            x->gt = v->gt;                      /* (its gate runs on) */
             v->env = 0;                         /* (the new note starts its own envelope) */
         }
     }
@@ -701,7 +723,7 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
                 xv_t *x = xv_alloc(t, NXV);
                 x->pit = v->pitch + CHORDS[sv].off[i] * 256;
                 x->vol = (uint8_t)vol; x->shape = v->shape; x->crush = v->crush;
-                x->gate = 1; x->env = 0; x->stage = 1; x->ph = 0; x->lp = x->dc = 0;
+                x->gate = 1; x->env = 0; x->stage = 1; x->ph = 0; x->lp = x->dc = 0; x->gt = gf;
                 if (p[P_ATT] == 0) { x->env = 65535; x->stage = 2; }
                 x->age = ++xv_age;
             }
@@ -723,6 +745,7 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
         drum_on(t, cell_idx(note) & 15u, (trick(k, FX_PITCH, &sv) ? sv : 0) + v->tb_tr + (cell_idx(note) >= 16u ? 12 : 0), trick(k, FX_CRUSH, &sv) ? sv : -1);   /* (17..32: the same drum, tuned up) */
     else {
         if (nm == NM_SLICE && cell_idx(note) >= 16u) smp_extra = 12;
+        smp_gate = nm == NM_SLICE && gcell ? gf : 0u;
         smp_on(t, nm == NM_SLICE ? cell_idx(note) & 15u : note, k);
     }
     if (IS_SMP(e) && nm == NM_NOTE)
@@ -733,20 +756,45 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
         if (p[P_ATT] == 0) v->env = 65535, v->stage = 2;
     }
     v->gate = 1;
+    if (!tb_inner)
+        v->gt = nm == NM_NOTE ? gf : 0u;        /* GATE: the main voice lets go after its time */
     if (table)
         tb_apply(t, 0);                         /* the first step's trick (its pitch and volume are in) */
 }
 
-static void voice_off(uint32_t t)
+static void voice_let_go(uint32_t t)             /* the track's own voice releases (the extras do not) */
 {
     trk_t *v = &tk[t];
+    v->gt = 0;
     v->gate = 0;
     if (v->stage && v->stage < 4u)
         v->stage = 4;
-    xv_release(t);
     if (prj.snd[t].engine == E_FM && t == fm_trk) {
         fm6_note_t *n = &fmn[fm_cur];
         if (n->live && n->down) fm6_note_key(n, fm_patch, 0);
+    }
+}
+static void voice_off(uint32_t t)
+{
+    voice_let_go(t);
+    xv_release(t);
+}
+static void gate_tick(uint32_t t)                /* GATE, once a chunk: each voice counts its own time and releases by itself (its envelope's release) */
+{
+    uint32_t k;
+    if (tk[t].gt) {
+        if (tk[t].gt <= CHUNK) voice_let_go(t);
+        else tk[t].gt -= CHUNK;
+    }
+    for (k = 0; k < NXV; k++) {
+        xv_t *x = &xv[t][k];
+        if (!x->gt) continue;
+        if (x->gt <= CHUNK) {
+            x->gt = 0;
+            x->gate = 0;
+            if (x->stage && x->stage < 4u) x->stage = 4;
+        } else
+            x->gt -= CHUNK;
     }
 }
 
@@ -951,6 +999,7 @@ static void track_chunk(uint32_t t, int32_t *out)
     uint32_t e = prj.snd[t].engine, i, dest = (uint32_t)p[P_LFOD];
     int32_t raw[CHUNK], pit, gain, tgt, da, amp, amp0, fxt = p[P_FXT], fxa, fxb = p[P_FXB], fxm = p[P_FXM];
     kit_nx = 0;
+    gate_tick(t);
     int32_t ton = TON_A[clampi(IS_KIT(e) ? p[P_KTON] : IS_SMP(e) ? p[P_STON] : p[P_TON], 0, 15)];
     if (v->fxo & 1u) fxt = v->fxo_t;            /* a cell's EFFECT commands: this track's effect, until the song stops */
     fxa = (v->fxo & 2u) ? v->fxo_a : fxa_q3(p[P_FXA], fxt);

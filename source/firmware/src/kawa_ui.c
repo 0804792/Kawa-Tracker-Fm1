@@ -181,6 +181,11 @@ static void fx_text(uint32_t t, uint32_t fx, uint32_t fxv, char *s)   /* a trick
     case FX_REV: str_cat(s, "<<"); break;
     case FX_FXT: str_cat(s, FXT_TAG[fxv < FXT_N + 1u ? fxv : FXT_N]); break;
     case FX_FXA: fmt_q3(s, (int32_t)(fxv < 120u ? fxv : 120u)); break;
+    case FX_GATE:                               /* quarters of a row: OFF, .25 .5 .75 1 1.25 ... 8 */
+        if (!fxv) { str_cat(s, "OFF"); break; }
+        if (fxv >= 4u) s = fmt_u(s, fxv >> 2, 0);
+        if (fxv & 3u) str_cat(s, (fxv & 3u) == 2u ? ".5" : (fxv & 3u) == 1u ? ".25" : ".75");
+        break;
     case FX_HOP: fmt_u(s, (fxv & 31u) + 1u, 0); break;     /* the row it goes to */
     case FX_SHAPE: {
         uint32_t e = ENG(t), n = e == E_PULSE ? 5u : e == E_WAVE ? 8u : e == E_NOISE ? 2u : 0u, i;
@@ -1319,7 +1324,8 @@ static void draw_sound(void)
             g_text(14, 78, TR("CHAQUE NOTE A SON ENVELOPPE:", "EACH NOTE HAS ITS OWN ENVELOPE:", "CADA NOTA TIENE SU ENVOLVENTE:"), C_MID, T_CROP);
             g_text(14, 90, TR("LES COURTES S'ETEIGNENT SEULES,", "SHORT ONES DECAY BY THEMSELVES,", "LAS CORTAS SE APAGAN SOLAS,"), C_MID, T_CROP);
             g_text(14, 102, TR("UN OFF LES RELACHE TOUTES", "AN OFF RELEASES THEM ALL", "UN OFF LAS SUELTA TODAS"), C_MID, T_CROP);
-            g_text(14, 118, TR("ACC DANS UNE CASE: UN ACCORD", "CHD IN A CELL: A WHOLE CHORD", "ACO EN UNA CASILLA: ACORDE"), C_FAINT, T_CROP);
+            g_text(14, 118, TR("PORTE: UNE NOTE S'ARRETE SEULE", "GATE: A NOTE LETS GO BY ITSELF", "PUERTA: LA NOTA SE SUELTA SOLA"), C_MID, T_CROP);
+            g_text(14, 130, TR("ACC DANS UNE CASE: UN ACCORD", "CHD IN A CELL: A WHOLE CHORD", "ACO EN UNA CASILLA: ACORDE"), C_FAINT, T_CROP);
             for (v = 0; v < 4u; v++)
                 g_rect(190 + (int32_t)v * 10, 62, 7, 7, v < n ? col : C_RULE);
         } else if (sp == SP_LFO) {
@@ -1395,17 +1401,20 @@ static void draw_sound(void)
         keys_cards(t, sp);
         return;
     }
-    if (sp == SP_POLY) {                        /* K1 POLY 1..4 */
+    if (sp == SP_POLY) {                        /* K1 POLY 1..4, K2 GATE: OFF, 1/4 ... 16 rows */
         char pv[4];
+        const char *gv = L_GATE[(uint32_t)lang * 13u + SND_GATE(t)];
         pv[0] = (char)('0' + (int)SND_POLY(t));
         pv[1] = 0;
         for (i = 0; i < 4u; i++) {
             if (g_vis(144, 80)) {
                 g_rect((int32_t)i * 60, 144, 60, 80, C_BG);
                 if (i == 0u) card(0, 1, 146, 76, "POLY", pv, (int32_t)SND_POLY(t) - 1, 3);
+                else if (i == 1u) card(1, 61, 146, 76, TR("PORTE", "GATE", "PUERTA"), gv, (int32_t)SND_GATE(t), 12);
                 else card(i, 1 + (int32_t)i * 60, 146, 76, "", "", 0, 0);
             }
             if (i == 0u) hint(0, "POLY", "", pv);
+            else if (i == 1u) hint(1, TR("PORTE", "GATE", "PUERTA"), "", gv);
             else hint_none(i);
         }
         return;
@@ -2984,6 +2993,15 @@ static void knob(uint32_t i, int32_t d)
                 if (nv != (int32_t)SND_POLY(t)) {
                     undo_push_snd(t, 1);
                     prj.snd[t].pad = (uint8_t)((prj.snd[t].pad & ~0x30u) | (uint32_t)(nv - 1) << 4);
+                    if (nv > 1 && !SND_GATE(t))    /* (first notes held at once: the gate starts at 2 rows, so they do not hang) */
+                        prj.snd[t].pad = (uint8_t)((prj.snd[t].pad & ~15u) | 6u);
+                    touched();
+                }
+            } else if (i == 1u) {                /* GATE: OFF, 1/4 ... 16 rows (bits 0-3) */
+                int32_t nv = clampi((int32_t)SND_GATE(t) + d, 0, 12);
+                if (nv != (int32_t)SND_GATE(t)) {
+                    undo_push_snd(t, 1);
+                    prj.snd[t].pad = (uint8_t)((prj.snd[t].pad & ~15u) | (uint32_t)nv);
                     touched();
                 }
             }

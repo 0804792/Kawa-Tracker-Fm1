@@ -950,6 +950,126 @@ int main(void)
         usr_hdr[1].len = 0;
         printf("15. the MODE knob: NOTES, SLICE ALL, 1/4 to 12 slices, each hit's length: %s\n", fails ? "NO" : "ok");
     }
+    /* 16. GATE: a note lets go by itself after its time (the POLY page's, or the cell's); each voice has its own time; a chop hit gets this length */
+    {
+        uint32_t t3 = 3u, b, nb_row, j, rel_ok;
+        char gt[8];
+        nb_row = g_rowlen / BLK;
+        for (b = 0; b < 3u; b++) {
+            fresh();
+            prj.snd[t3].engine = E_PULSE; prj.snd[t3].p[P_S0] = 2;
+            prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_SUS] = 15; prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_REL] = 8;
+            prj.snd[t3].p[P_VERB] = 0; prj.snd[t3].p[P_FXT] = FXT_OFF;
+            prj.snd[t3].pad = 6u;                /* GATE 2 rows (bits 0-3), POLY 1 */
+            if (b == 0u) {                       /* the sound's gate */
+                uint32_t k;
+                ev_push(EV_ON, t3, 48, 15, 0, 0);
+                for (k = 0; k < nb_row * 3u / 2u; k++) block();
+                CHECK(tk[t3].stage && tk[t3].stage < 4u, "16. GATE 2 rows: the note let go early (stage %u at 1.5 rows)", tk[t3].stage);
+                for (k = 0; k < nb_row; k++) block();
+                CHECK(tk[t3].stage == 4u || tk[t3].stage == 0u, "16. GATE 2 rows: the note still holds at 2.5 rows (stage %u)", tk[t3].stage);
+            } else if (b == 1u) {                /* the cell's: one row, over the sound's two */
+                uint32_t k;
+                ev_push(EV_ON, t3, 48, 15, FX_GATE, 4);
+                for (k = 0; k < nb_row * 7u / 10u; k++) block();
+                CHECK(tk[t3].stage && tk[t3].stage < 4u, "16. GATE 1 row in the cell: let go early (stage %u at 0.7 rows)", tk[t3].stage);
+                for (k = 0; k < nb_row; k++) block();
+                CHECK(tk[t3].stage == 4u || tk[t3].stage == 0u, "16. GATE 1 row in the cell: still holds at 1.7 rows (stage %u)", tk[t3].stage);
+            } else {                             /* GATE 0 in the cell: no gate, the note holds */
+                uint32_t k;
+                ev_push(EV_ON, t3, 48, 15, FX_GATE, 0);
+                for (k = 0; k < nb_row * 4u; k++) block();
+                CHECK(tk[t3].stage && tk[t3].stage < 4u, "16. GATE 0 in the cell: the note let go (stage %u at 4 rows)", tk[t3].stage);
+            }
+        }
+        /* POLY 2: each note ends two rows after its own start */
+        fresh();
+        prj.snd[t3].engine = E_PULSE; prj.snd[t3].p[P_S0] = 2;
+        prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_SUS] = 15; prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_REL] = 8;
+        prj.snd[t3].p[P_VERB] = 0; prj.snd[t3].p[P_FXT] = FXT_OFF;
+        prj.snd[t3].pad = (uint8_t)(6u | (1u << 4));
+        ev_push(EV_ON, t3, 48, 15, 0, 0);
+        for (b = 0; b < nb_row * 3u / 2u; b++) block();
+        ev_push(EV_ON, t3, 55, 15, 0, 0);
+        for (b = 0; b < nb_row * 11u / 10u; b++) block();       /* 2.6 rows: the first note's time (2 rows) is over, the second's (3.5) not */
+        CHECK(xv[t3][0].stage == 4u || xv[t3][0].stage == 0u, "16. POLY 2 GATE: the older note still holds at 2.6 rows (stage %u)", xv[t3][0].stage);
+        CHECK(tk[t3].stage && tk[t3].stage < 4u, "16. POLY 2 GATE: the newer note let go with the older (stage %u)", tk[t3].stage);
+        for (b = 0; b < nb_row * 2u; b++) block();
+        CHECK(tk[t3].stage == 4u || tk[t3].stage == 0u, "16. POLY 2 GATE: the newer note still holds at 4.6 rows (stage %u)", tk[t3].stage);
+        /* a chord: all of its notes, with the cell's gate */
+        fresh();
+        prj.snd[t3].engine = E_PULSE; prj.snd[t3].p[P_S0] = 2;
+        prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_SUS] = 15; prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_REL] = 8;
+        prj.snd[t3].p[P_VERB] = 0; prj.snd[t3].p[P_FXT] = FXT_OFF;
+        prj.snd[t3].pad = 0;
+        ev_push(EV_ON, t3, 48, 15, FX_CHD, 5);
+        for (b = 0; b < nb_row / 2u; b++) block();
+        for (j = 0, rel_ok = 0; j < 3u; j++) rel_ok += xv[t3][j].stage && xv[t3][j].stage < 4u;
+        CHECK(rel_ok == 3u, "16. a chord with no gate: %u voices hold (want 3)", rel_ok);
+        fresh();
+        prj.snd[t3].engine = E_PULSE; prj.snd[t3].p[P_S0] = 2;
+        prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_SUS] = 15; prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_REL] = 8;
+        prj.snd[t3].p[P_VERB] = 0; prj.snd[t3].p[P_FXT] = FXT_OFF;
+        prj.snd[t3].pad = 0;
+        ev_push(EV_ON, t3, 48, 15, FX_CHD, 5);                   /* (CHD is the first effect: the gate is the track's default here, so use the sound's) */
+        prj.snd[t3].pad = 4u;                                    /* GATE 1 row */
+        ev_push(EV_ON, t3, 48, 15, FX_CHD, 5);
+        for (b = 0; b < nb_row * 3u / 2u; b++) block();
+        for (j = 0, rel_ok = 0; j < 3u; j++) rel_ok += xv[t3][j].stage == 0u || xv[t3][j].stage == 4u;
+        CHECK(rel_ok == 3u && (tk[t3].stage == 4u || tk[t3].stage == 0u), "16. a chord with GATE 1 row: %u voices let go at 1.5 rows (want 3), main stage %u", rel_ok, tk[t3].stage);
+        /* a chop hit: the cell's GATE sets its length (quarter of a row at 22 kHz, the sample's rate, about half as many source frames) */
+        {
+            static uint8_t big3[140000];
+            smpv_t *v;
+            uint32_t n, got, want;
+            for (n = 0; n < sizeof big3; n++) big3[n] = (uint8_t)(n * 7u);
+            usr_hdr[1].magic = USR_MAGIC; usr_hdr[1].len = sizeof big3; usr_hdr[1].rate = 22050; usr_hdr[1].name[0] = 'B'; usr_hdr[1].name[1] = 0;
+            usr_data[1] = big3;
+            fresh();
+            prj.snd[5].engine = E_SAMPLE;
+            prj.snd[5].p[P_SRC] = 1; prj.snd[5].p[P_SMODE] = 0; prj.snd[5].p[P_LEN] = 12; prj.snd[5].p[P_FIT] = 0; prj.snd[5].p[P_STUNE] = 0;
+            sed_reset(&prj.sed[5]);
+            sed_fix(&prj.sed[5]);
+            ev_push(EV_ON, 5, 1, 12, 0, 0);          /* END: the whole of it */
+            block();
+            v = &smp[5][smp_next[5] ^ 1u];
+            n = (v->hi - v->lo) >> SMP_Q;
+            ev_push(EV_ALLOFF, 0, 0, 0, 0, 0);
+            block();
+            ev_push(EV_ON, 5, 1, 12, FX_GATE, 4);     /* one row */
+            block();
+            v = &smp[5][smp_next[5] ^ 1u];
+            got = (v->hi - v->lo) >> SMP_Q;
+            want = (uint32_t)(((uint64_t)g_rowlen * 22050u) / 44100u);
+            CHECK(n > want * 3u && got + 8u >= want && got <= want + 8u, "16. a chop hit with GATE 1 row: %u source frames (want %u; without %u)", got, want, n);
+            ev_push(EV_ALLOFF, 0, 0, 0, 0, 0);
+            block();
+            ev_push(EV_ON, 5, 1, 12, FX_GATE, 0);     /* 0: the MODE's length again */
+            block();
+            v = &smp[5][smp_next[5] ^ 1u];
+            CHECK(((v->hi - v->lo) >> SMP_Q) == n, "16. GATE 0 in a chop: %u frames (want the MODE's %u)", (v->hi - v->lo) >> SMP_Q, n);
+            usr_data[1] = 0;
+            usr_hdr[1].len = 0;
+        }
+        /* the cell's text */
+        fx_text(0, FX_GATE, 0, gt); CHECK(!strcmp(gt, "OFF"), "16. GATE 0 reads '%s'", gt);
+        fx_text(0, FX_GATE, 4, gt); CHECK(!strcmp(gt, "1"), "16. GATE 4 reads '%s'", gt);
+        fx_text(0, FX_GATE, 10, gt); CHECK(!strcmp(gt, "2.5"), "16. GATE 10 reads '%s'", gt);
+        fx_text(0, FX_GATE, 1, gt); CHECK(!strcmp(gt, ".25"), "16. GATE 1 reads '%s'", gt);
+        fx_text(0, FX_GATE, 3, gt); CHECK(!strcmp(gt, ".75"), "16. GATE 3 reads '%s'", gt);
+        /* the POLY page: K2 is the gate; the first note held at once starts it at 2 rows; a project keeps it */
+        fresh();
+        prj.snd[0].engine = E_PULSE; prj.snd[0].pad = 0; page = PG_SOUND; cur_trk = 0; snd_page = 2;
+        knob(0, 1);
+        CHECK(SND_POLY(0) == 2u && SND_GATE(0) == 6u, "16. POLY 1 to 2: the gate starts at %u (want 6: 2 rows)", SND_GATE(0));
+        knob(1, 1);
+        CHECK(SND_GATE(0) == 7u && SND_POLY(0) == 2u, "16. the GATE knob up: %u (want 7), POLY %u", SND_GATE(0), SND_POLY(0));
+        knob(1, -30);
+        CHECK(SND_GATE(0) == 0u && SND_POLY(0) == 2u, "16. the GATE knob down: %u (want 0: OFF), POLY %u", SND_GATE(0), SND_POLY(0));
+        knob(0, -3); knob(1, 4);
+        CHECK(SND_GATE(0) == 4u && SND_POLY(0) == 1u, "16. a gate at POLY 1: %u, POLY %u", SND_GATE(0), SND_POLY(0));
+        printf("16. GATE: a note lets go by itself, its own time per voice, a chop hit's length: %s\n", fails ? "NO" : "ok");
+    }
     /* the SLICE engine's first sound chops (the markers and the slice keys), the SAMPLER's plays the notes */
     prj_new();
     sound_preset(2, preset_first(E_SAMPLE));

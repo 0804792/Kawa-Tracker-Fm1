@@ -93,6 +93,10 @@ static const char *const L_DUR[] = {"1/4", "1/2", "3/4", "1", "1.5", "2", "3", "
                                     "1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "ALL", "END",
                                     "1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "TODO", "FIN"};
 static const uint8_t DUR_Q[13] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 0, 0};   /* quarter slices; 11 = ALL (the slice itself), 12 = END (to the end of the sample edit) */
+static const uint8_t GATE_Q[13] = {0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64};   /* the POLY page's gate: quarters of a row (0 OFF); 6 = 2 rows, what POLY above 1 starts with */
+static const char *const L_GATE[39] = {"NON", "1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "16",
+                                       "OFF", "1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "16",
+                                       "NO", "1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "16"};
 static const char *const L_ONOFF[] = {"NON", "OUI", "NO", "YES", "NO", "SI"};
 static const char *const L_SMODE[] = {"TRANCHE", "NOTES", "SLICES", "NOTES", "CORTES", "NOTAS"};
 static const char *const L_ALG[] = {"SON", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
@@ -290,7 +294,7 @@ static void keys_init(void)
 
 /* ---- the cell tricks (FX column): a type and a value */
 enum { FX_NONE, FX_ARP, FX_GLIDE, FX_VIB, FX_ROLL, FX_BEND, FX_CHANCE, FX_DELAY, FX_CUT, FX_REV, FX_PITCH, FX_SHAPE,
-       FX_CRUSH, FX_VSL, FX_PAN, FX_OFS, FX_HOP, FX_END, FX_FXT, FX_FXA, FX_FXB, FX_FXM, FX_CHD, FX_N };   /* (HOP and END: the sequencer's, format 5; the last four: the track's effect) */
+       FX_CRUSH, FX_VSL, FX_PAN, FX_OFS, FX_HOP, FX_END, FX_FXT, FX_FXA, FX_FXB, FX_FXM, FX_CHD, FX_GATE, FX_N };   /* (HOP and END: the sequencer's, format 5; the last four: the track's effect) */
 typedef struct {
     const char *tag[LANG_N];                    /* three letters */
     uint8_t icon;
@@ -320,6 +324,7 @@ static const fxdesc_t FXD[FX_N] = {
     {{"EFB", "FXB", "EFB"}, ICO_BPF, 0, 15, 4},             /* its B (the resonance) from this row */
     {{"EFD", "FXM", "EFM"}, ICO_VOL, 0, 15, 15},            /* its mix (dosage) from this row */
     {{"ACC", "CHD", "ACO"}, ICO_ARP, 0, 13, 0},             /* PULSE, WAVE: the chord (as ARP's shapes) sounds at once (accord, acorde) */
+    {{"POR", "GAT", "PUE"}, ICO_CUT, 0, 32, 4},             /* GATE: the note lasts this many quarters of a row, then releases (a chop sample: its length instead); 0: no gate (porte, puerta) */
 };
 /* the tricks of a table's steps (TABLE): each acts on the note playing when its step comes */
 enum { TB_NONE, TB_HIT, TB_CUT, TB_VIB, TB_BEND, TB_SHAPE, TB_CRUSH, TB_VSL, TB_PAN, TB_HOP, TB_N };
