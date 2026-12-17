@@ -188,6 +188,76 @@ typedef struct {
 static uint32_t vsl_k = 272u;                   /* a VSL unit per chunk: 65536 x CHUNK / the row's frames (seq_tempo) */
 static trk_t tk[NTRK];
 
+/* ---- POLY (PULSE, WAVE): the notes sounding at once. The track's own voice (tk) is the newest note. The notes before it
+ * (POLY above 1) and a chord's other notes (CHD) are up to three more voices, each with its own envelope (the sound's ADSR) and
+ * its own pitch, shape and volume. They share the track's LFO, effect, pan and sends. */
+typedef struct {
+    uint8_t stage, gate, vol, shape, crush;     /* the envelope's stage as the track's (0 off, 1 attack, 2 decay, 3 sustain, 4 release) */
+    int32_t env, amp, pit, lp, dc;              /* the envelope (Q16), the gain now (Q15), the pitch (Q8 semitones), the tone and DC filters */
+    uint32_t ph, age;                           /* the oscillator's phase; when it started (to steal the oldest) */
+} xv_t;
+#define NXV 3u
+static xv_t xv[NTRK][NXV];
+static uint32_t xv_age;
+static const int32_t PSC[4] = {32767, 23170, 18919, 16384};   /* 1, 1/sqrt 2, 1/sqrt 3, 1/2: the level of each of n voices */
+
+static void xv_env(xv_t *x, const int8_t *p)    /* the voice's ADSR, once a chunk (as the track's) */
+{
+    int32_t tgt;
+    switch (x->stage) {
+    case 1:
+        x->env += ENV_RATE[p[P_ATT] & 15];
+        if (x->env >= 65535) { x->env = 65535; x->stage = 2; }
+        break;
+    case 2:
+        tgt = p[P_SUS] * 4369;
+        x->env -= ENV_RATE[p[P_DEC] & 15] >> 1;
+        if (x->env <= tgt) { x->env = tgt; x->stage = tgt ? 3 : 0; }
+        break;
+    case 4:
+        x->env -= ENV_RATE[p[P_REL] & 15] >> 1;
+        if (x->env <= 0) { x->env = 0; x->stage = 0; }
+        break;
+    default:
+        break;
+    }
+}
+static xv_t *xv_alloc(uint32_t t, uint32_t lim)  /* a voice among the first lim: a free one, else the quietest one releasing, else the oldest */
+{
+    xv_t *best = 0;
+    uint32_t k;
+    for (k = 0; k < lim; k++)
+        if (!xv[t][k].stage && !xv[t][k].amp) return &xv[t][k];
+    for (k = 0; k < lim; k++) {
+        xv_t *x = &xv[t][k];
+        if ((x->stage == 4u || !x->stage) && (!best || x->env < best->env)) best = x;
+    }
+    if (!best)
+        for (k = 0; k < lim; k++)
+            if (!best || xv[t][k].age < best->age) best = &xv[t][k];
+    return best;
+}
+static void xv_release(uint32_t t)               /* an OFF (or a stop): every voice of the track lets go */
+{
+    uint32_t k;
+    for (k = 0; k < NXV; k++) {
+        xv_t *x = &xv[t][k];
+        x->gate = 0;
+        if (x->stage && x->stage < 4u) x->stage = 4;
+    }
+}
+static void xv_clear(uint32_t t)                 /* the engine changed: the voices go now */
+{
+    memset(xv[t], 0, sizeof xv[t]);
+}
+static uint32_t xv_count(uint32_t t)             /* the voices sounding besides the track's own */
+{
+    uint32_t k, n = 0;
+    for (k = 0; k < NXV; k++)
+        if (xv[t][k].stage) n++;
+    return n;
+}
+
 /* ---- FM: one track (fm_trk), two voices (the new note and the last one's release). The patch is the
  * project's (prj.fmp: its operators, edited in EDIT) through the track's knobs; the main loop builds it */
 static fm6_note_t fmn[2];
@@ -546,11 +616,24 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
     if (note == NOTE_OFF) {
         v->gate = 0;
         if (v->stage && v->stage < 4u) v->stage = 4;
+        xv_release(t);
         if (e == E_FM && t == fm_trk) {
             fm6_note_t *n = &fmn[fm_cur];
             if (n->live && n->down) fm6_note_key(n, fm_patch, 0);
         }
         return;
+    }
+    if (POLY_OK(e) && nm == NM_NOTE && !tb_inner) {   /* POLY: the voice that sounds goes on by itself, with its own envelope */
+        int32_t gv0;
+        uint32_t poly = SND_POLY(t);
+        int glide0 = (trick(k, FX_GLIDE, &gv0) || p[P_GLIDE]) && v->stage && v->stage < 4u;
+        if (poly > 1u && !glide0 && v->stage) {
+            xv_t *x = xv_alloc(t, poly - 1u);
+            x->stage = v->stage; x->gate = v->gate; x->vol = (uint8_t)(v->volq >> 16); x->shape = v->shape; x->crush = v->crush;
+            x->env = v->env; x->amp = v->amp; x->pit = v->pitch + v->sweep; x->lp = v->lp; x->dc = v->dc; x->ph = v->ph;
+            x->age = ++xv_age;
+            v->env = 0;                         /* (the new note starts its own envelope) */
+        }
     }
     if (!tb_inner) {                            /* a new note: its table from the first step */
         v->tb_run = 0;
@@ -608,6 +691,16 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
         if (trick(k, FX_SHAPE, &sv)) v->shape = (uint8_t)sv;
         if (trick(k, FX_CRUSH, &sv)) v->crush = (uint8_t)sv;
         if (trick(k, FX_PITCH, &sv)) v->pitch = v->ptgt = pt + sv * 256;
+        if (POLY_OK(e) && !tb_inner && !glide && trick(k, FX_CHD, &sv) && sv >= 0 && sv < 14) {   /* CHD: the chord's other notes, each its own voice */
+            for (i = 1; i < (uint32_t)CHORDS[sv].n && i <= NXV; i++) {
+                xv_t *x = xv_alloc(t, NXV);
+                x->pit = v->pitch + CHORDS[sv].off[i] * 256;
+                x->vol = (uint8_t)vol; x->shape = v->shape; x->crush = v->crush;
+                x->gate = 1; x->env = 0; x->stage = 1; x->ph = 0; x->lp = x->dc = 0;
+                if (p[P_ATT] == 0) { x->env = 65535; x->stage = 2; }
+                x->age = ++xv_age;
+            }
+        }
         if (!v->lfsr) v->lfsr = 1;
         if (e == E_FM && t == fm_trk && !(v->glide && v->stage)) {   /* a new FM voice; the last one releases */
             fm6_note_t *old = &fmn[fm_cur], *n;
@@ -645,6 +738,7 @@ static void voice_off(uint32_t t)
     v->gate = 0;
     if (v->stage && v->stage < 4u)
         v->stage = 4;
+    xv_release(t);
     if (prj.snd[t].engine == E_FM && t == fm_trk) {
         fm6_note_t *n = &fmn[fm_cur];
         if (n->live && n->down) fm6_note_key(n, fm_patch, 0);
@@ -683,6 +777,7 @@ static void voice_kill(uint32_t t)               /* the engine changed (t NTRK: 
         tk[t].gate = 0;
         tk[t].stage = 0;
         tk[t].env = 0;
+        xv_clear(t);
         tk[t].tb_tr = 0;
         tb_stop(t);
         for (uint32_t j = 0; j < NDV; j++)
@@ -799,6 +894,51 @@ static void lfo_chunk(trk_t *v, const int8_t *p)
 static int32_t kit_vb[NDV][CHUNK];
 static struct { int8_t pan; uint8_t e, v; } kit_vx[NDV];
 static uint32_t kit_nx;
+static void xv_chunk(uint32_t t, int32_t *out, int32_t ton, int32_t lfv, int32_t trim, uint32_t pwm_duty)
+{                                               /* the track's other voices, each with its own envelope, added to out */
+    const int8_t *p = prj.snd[t].p;
+    uint32_t e = prj.snd[t].engine, k, i;
+    static const uint32_t DUTY[4] = {0x20000000u, 0x40000000u, 0x80000000u, 0xC0000000u};
+    for (k = 0; k < NXV; k++) {
+        xv_t *x = &xv[t][k];
+        int32_t gain, tgt, amp, da, m, lp, inc;
+        uint32_t ph, duty;
+        if (!x->stage && !x->amp)
+            continue;
+        xv_env(x, p);
+        gain = (int32_t)(((uint32_t)x->env * (uint32_t)x->env) >> 17);
+        tgt = (int32_t)(((int64_t)gain * ((int32_t)x->vol * 18)) >> 8);
+        tgt = (int32_t)(((int64_t)tgt * ((p[P_VOL] & 15) * 5461)) >> 16);
+        tgt = (int32_t)(((int64_t)tgt * lfv) >> 15);
+        tgt = (int32_t)(((int64_t)tgt * trim) >> 15);
+        if (lv_mute >> t & 1u)
+            tgt = 0;
+        inc = (int32_t)pitch_inc(x->pit + ((lv_mask >> t & 1u) ? lv_transpose * 256 : 0));
+        m = crush_mask(x->crush);
+        duty = e == E_PULSE ? (x->shape < 4u ? DUTY[x->shape] : pwm_duty) : 0u;
+        ph = x->ph;
+        lp = x->lp;
+        amp = x->amp;
+        da = (tgt - amp) / (int32_t)CHUNK;
+        for (i = 0; i < CHUNK; i++) {
+            int32_t s;
+            if (e == E_PULSE)
+                s = (ph < duty ? 32767 : -32767) + blep(ph, (uint32_t)inc) - blep(ph - duty, (uint32_t)inc);
+            else
+                s = (WAVES[x->shape & 7u][ph >> 27] * 2 - 15) * 2184;
+            ph += (uint32_t)inc;
+            s &= m;
+            lp += (int32_t)(((int64_t)(s - lp) * ton) >> 15);
+            x->dc += (lp * 256 - x->dc) >> 11;
+            out[i] += (int32_t)(((int64_t)((lp - (x->dc >> 8)) >> 1) * amp) >> 15);
+            amp += da;
+        }
+        x->ph = ph;
+        x->lp = lp;
+        x->amp = tgt;
+    }
+}
+
 static void track_chunk(uint32_t t, int32_t *out)
 {
     trk_t *v = &tk[t];
@@ -1002,6 +1142,8 @@ static void track_chunk(uint32_t t, int32_t *out)
     tgt = (int32_t)(((int64_t)tgt * ((p[P_VOL] & 15) * 5461)) >> 16);   /* MIX VOLUME: 12 = x 1 (no division) */
     if (dest == LFD_VOL)
         tgt = (int32_t)(((int64_t)tgt * (32767 - ((32767 - v->lfo) >> 1) * 1)) >> 15);
+    if (POLY_OK(e))                             /* (the voices share the level: each a little under when more sound) */
+        tgt = (int32_t)(((int64_t)tgt * PSC[xv_count(t)]) >> 15);
     if (lv_mute >> t & 1u)
         tgt = 0;
     amp = amp0 = v->amp;
@@ -1020,6 +1162,11 @@ static void track_chunk(uint32_t t, int32_t *out)
                 a += da;
             }
         }
+    }
+    if (POLY_OK(e) && cpu_shed < 2u) {          /* POLY: the other voices (the load governor leaves them out when the load is high) */
+        int32_t lfv = dest == LFD_VOL ? 32767 - ((32767 - v->lfo) >> 1) : 32767;
+        uint32_t pwm_duty = 0x80000000u + (uint32_t)(sine(v->pwm) * 40000);
+        xv_chunk(t, out, ton, lfv, PSC[xv_count(t)], pwm_duty);
     }
     if (cpu_shed < 2u)                          /* (the load governor: kawa_seq.c) */
         fx_insert(&v->fx, fxt, fxa, fxb, fxm, out, CHUNK);

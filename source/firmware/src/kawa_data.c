@@ -173,16 +173,17 @@ static const pdesc_t PDESC[E_N][NPARAM] = {
 };
 /* the pages of the SOUND page (EDIT again: the next one); the FM track has two more: its operators; a SAMPLE
  * track one: its sample's edit. Every track has its TABLE last */
-enum { SP_SON1, SP_SON2, SP_OP, SP_OPENV, SP_SMP, SP_FX, SP_LFO, SP_MOD, SP_TABLE, SP_CHOP, SP_KEYS, SP_KEYS2, SP_N };
-static const uint8_t SP_FIRST[SP_N] = {P_S0, P_S4, 0, 0, 0, P_FXT, P_LFOD, P_MENVA, 0, 0, 0, 0};
+enum { SP_SON1, SP_SON2, SP_OP, SP_OPENV, SP_SMP, SP_FX, SP_LFO, SP_MOD, SP_TABLE, SP_CHOP, SP_KEYS, SP_KEYS2, SP_POLY, SP_N };
+static const uint8_t SP_FIRST[SP_N] = {P_S0, P_S4, 0, 0, 0, P_FXT, P_LFOD, P_MENVA, 0, 0, 0, 0, 0};
 static const char *const SP_NAMES[LANG_N][SP_N] = {
-    {"SON", "SON 2", "OPERATEUR", "ENV OPERAT", "SAMPLE", "EFFET", "LFO", "MODULATION", "TABLE", "DECOUPE", "TOUCHES", "TOUCHES 2"},
-    {"SOUND", "SOUND 2", "OPERATOR", "OP ENVELOPE", "SAMPLE EDIT", "EFFECT", "LFO", "MODULATION", "TABLE", "CHOP", "KEYS", "KEYS 2"},
-    {"SONIDO", "SONIDO 2", "OPERADOR", "ENV OPERAD", "EDITAR SAMPLE", "EFECTO", "LFO", "MODULACION", "TABLA", "CORTE", "TECLAS", "TECLAS 2"}};
+    {"SON", "SON 2", "OPERATEUR", "ENV OPERAT", "SAMPLE", "EFFET", "LFO", "MODULATION", "TABLE", "DECOUPE", "TOUCHES", "TOUCHES 2", "POLY"},
+    {"SOUND", "SOUND 2", "OPERATOR", "OP ENVELOPE", "SAMPLE EDIT", "EFFECT", "LFO", "MODULATION", "TABLE", "CHOP", "KEYS", "KEYS 2", "POLY"},
+    {"SONIDO", "SONIDO 2", "OPERADOR", "ENV OPERAD", "EDITAR SAMPLE", "EFECTO", "LFO", "MODULACION", "TABLA", "CORTE", "TECLAS", "TECLAS 2", "POLY"}};
 static const uint8_t SP_LIST_FM[8] = {SP_SON1, SP_SON2, SP_OP, SP_OPENV, SP_FX, SP_LFO, SP_MOD, SP_TABLE};
 static const uint8_t SP_LIST_SMP[7] = {SP_SON1, SP_SON2, SP_SMP, SP_FX, SP_LFO, SP_MOD, SP_TABLE};
 static const uint8_t SP_LIST_SLI[7] = {SP_SON1, SP_SON2, SP_CHOP, SP_FX, SP_LFO, SP_MOD, SP_TABLE};
 static const uint8_t SP_LIST[6] = {SP_SON1, SP_SON2, SP_FX, SP_LFO, SP_MOD, SP_TABLE};
+static const uint8_t SP_LIST_POLY[7] = {SP_SON1, SP_SON2, SP_POLY, SP_FX, SP_LFO, SP_MOD, SP_TABLE};   /* PULSE and WAVE */
 static const uint8_t SP_LIST_KIT[8] = {SP_SON1, SP_SON2, SP_KEYS, SP_KEYS2, SP_FX, SP_LFO, SP_MOD, SP_TABLE};
 /* an FM operator's knobs (OPERATOR, OP ENV): what they change in the patch is in kawa_edit.c (op_get, op_set) */
 enum { OPK_LEVEL, OPK_RATIO, OPK_FINE, OPK_DET, OPK_ATT, OPK_DEC, OPK_SUS, OPK_REL, OPK_N };
@@ -288,7 +289,7 @@ static void keys_init(void)
 
 /* ---- the cell tricks (FX column): a type and a value */
 enum { FX_NONE, FX_ARP, FX_GLIDE, FX_VIB, FX_ROLL, FX_BEND, FX_CHANCE, FX_DELAY, FX_CUT, FX_REV, FX_PITCH, FX_SHAPE,
-       FX_CRUSH, FX_VSL, FX_PAN, FX_OFS, FX_HOP, FX_END, FX_FXT, FX_FXA, FX_FXB, FX_FXM, FX_N };   /* (HOP and END: the sequencer's, format 5; the last four: the track's effect) */
+       FX_CRUSH, FX_VSL, FX_PAN, FX_OFS, FX_HOP, FX_END, FX_FXT, FX_FXA, FX_FXB, FX_FXM, FX_CHD, FX_N };   /* (HOP and END: the sequencer's, format 5; the last four: the track's effect) */
 typedef struct {
     const char *tag[LANG_N];                    /* three letters */
     uint8_t icon;
@@ -317,6 +318,7 @@ static const fxdesc_t FXD[FX_N] = {
     {{"EFA", "FXA", "EFA"}, ICO_LPF, 0, 120, 60},           /* its A (a filter's cutoff) in eighths, from this row */
     {{"EFB", "FXB", "EFB"}, ICO_BPF, 0, 15, 4},             /* its B (the resonance) from this row */
     {{"EFD", "FXM", "EFM"}, ICO_VOL, 0, 15, 15},            /* its mix (dosage) from this row */
+    {{"ACC", "CHD", "ACO"}, ICO_ARP, 0, 13, 0},             /* PULSE, WAVE: the chord (as ARP's shapes) sounds at once (accord, acorde) */
 };
 /* the tricks of a table's steps (TABLE): each acts on the note playing when its step comes */
 enum { TB_NONE, TB_HIT, TB_CUT, TB_VIB, TB_BEND, TB_SHAPE, TB_CRUSH, TB_VSL, TB_PAN, TB_HOP, TB_N };

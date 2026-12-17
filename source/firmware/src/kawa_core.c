@@ -53,6 +53,8 @@ typedef struct {
 /* how many slices the sample edit has: 1..16 (the spare byte; 0 is 16, as in every project saved before) */
 #define SND_PLAY(t) (prj.snd[t].pad & 3u)
 #define SND_LOOP(t) ((prj.snd[t].pad >> 2) & 3u)
+#define SND_POLY(t) (1u + ((prj.snd[t].pad >> 4) & 3u))   /* PULSE, WAVE: the notes held at once, 1..4 (bits 4-5 of the sound's spare byte; a sample's bits 0-3 are another use) */
+#define POLY_OK(e) ((e) == E_PULSE || (e) == E_WAVE)
 static uint32_t sed_n(const sedit_t *e) { return e->pad >= 1u && e->pad < 16u ? e->pad : 16u; }
 /* the groove (M8's): the ticks of each row in turn (6 a straight 16th), in place of the swing when on */
 typedef struct {

@@ -757,6 +757,116 @@ int main(void)
         }
         printf("13. the cutoff in eighths and the FXT, FXA, FXB, FXM commands: %s\n", fails ? "NO" : "ok");
     }
+    /* 14. POLY and CHD (PULSE, WAVE): each voice has its own envelope; an OFF releases all; the chord's notes are voices; a noise track has none */
+    {
+        uint32_t b, j, guard, set, a_end, b_alive, t3 = 3u;
+        uint32_t poly;
+        double mono_pw = 0, poly_pw = 0;
+        /* a slow attack: the older note is further up its envelope than the newer one */
+        for (poly = 1; poly <= 2u; poly++) {
+            fresh();
+            prj.snd[t3].engine = E_WAVE; prj.snd[t3].p[P_S0] = 1;
+            prj.snd[t3].p[P_ATT] = 10; prj.snd[t3].p[P_DEC] = 0; prj.snd[t3].p[P_SUS] = 15; prj.snd[t3].p[P_REL] = 8;
+            prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_VERB] = 0; prj.snd[t3].p[P_FXT] = FXT_OFF;
+            prj.snd[t3].pad = (uint8_t)((poly - 1u) << 4);
+            ev_push(EV_ON, t3, 48, 15, 0, 0);
+            for (b = 0; b < 40u; b++) block();
+            ev_push(EV_ON, t3, 55, 15, 0, 0);
+            block();
+            if (poly == 1u)
+                CHECK(!xv[t3][0].stage && !xv[t3][1].stage, "14. POLY 1: a second note leaves a voice behind (%u)", xv[t3][0].stage);
+            else {
+                CHECK(xv[t3][0].stage && xv[t3][0].pit == 48 * 256, "14. POLY 2: the first note does not go on (stage %u, pitch %d)", xv[t3][0].stage, xv[t3][0].pit);
+                CHECK(xv[t3][0].env > tk[t3].env + 6000, "14. POLY 2: the older voice is not further up its own envelope (%d against %d)", xv[t3][0].env, tk[t3].env);
+            }
+            for (b = 0; b < 30u; b++) block();
+            ev_push(EV_OFF, t3, 55, 0, 0, 0);
+            block();
+            if (poly == 2u)
+                CHECK(xv[t3][0].stage == 4u && tk[t3].stage == 4u, "14. an OFF releases every voice (stages %u and %u)", xv[t3][0].stage, tk[t3].stage);
+            for (b = 0, guard = 0; guard++ < 1500u && (tk[t3].stage || xv[t3][0].stage || xv[t3][0].amp); b++) block();
+            CHECK(!tk[t3].stage && !xv[t3][0].stage, "14. POLY %u: the voices never end (%u, %u)", poly, tk[t3].stage, xv[t3][0].stage);
+        }
+        /* short decaying sounds: the first note ends by itself while the second still sounds */
+        fresh();
+        prj.snd[t3].engine = E_PULSE; prj.snd[t3].p[P_S0] = 2;
+        prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_DEC] = 8; prj.snd[t3].p[P_SUS] = 0; prj.snd[t3].p[P_REL] = 4;
+        prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_VERB] = 0; prj.snd[t3].p[P_FXT] = FXT_OFF;
+        prj.snd[t3].pad = 3u << 4;              /* POLY 4 */
+        ev_push(EV_ON, t3, 48, 15, 0, 0);
+        for (b = 0; b < 20u; b++) block();
+        ev_push(EV_ON, t3, 52, 15, 0, 0);
+        block();
+        CHECK(xv[t3][0].stage, "14. POLY 4: the first short note is not a voice of its own");
+        a_end = 0; b_alive = 0;
+        for (b = 0; b < 800u; b++) {
+            block();
+            if (!a_end && !xv[t3][0].stage) { a_end = b + 1u; b_alive = tk[t3].stage != 0; }
+        }
+        CHECK(a_end && b_alive, "14. the first short note ends (block %u) while the second still has its envelope (%u)", a_end, b_alive);
+        /* CHD: a chord is three voices at their own pitches; POLY 1 plays it too */
+        fresh();
+        prj.snd[t3].engine = E_PULSE; prj.snd[t3].p[P_S0] = 2;
+        prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_SUS] = 15; prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_REL] = 4;
+        prj.snd[t3].pad = 0;
+        ev_push(EV_ON, t3, 48, 15, FX_CHD, 0);  /* MAJ */
+        block();
+        set = 0;
+        for (j = 0; j < 3u; j++)
+            if (xv[t3][j].stage) set++;
+        CHECK(set == 2u && xv[t3][0].pit == (48 + 4) * 256 && xv[t3][1].pit == (48 + 7) * 256, "14. CHD MAJ: %u voices, pitches %d and %d (want 2, 52 and 55 notes)", set, xv[t3][0].pit / 256, xv[t3][1].pit / 256);
+        ev_push(EV_ON, t3, 48, 15, FX_CHD, 5);  /* 7: four notes */
+        for (b = 0; b < 4u; b++) block();
+        set = 0;
+        for (j = 0; j < 3u; j++)
+            if (xv[t3][j].stage) set++;
+        CHECK(set == 3u, "14. CHD 7: %u voices besides the track's (want 3)", set);
+        {
+            int32_t pk = 0, pk1 = 0;
+            for (b = 0, poly_pw = 0; b < 60u; b++) {
+                uint32_t i;
+                block();
+                if (b >= 20u) for (i = 0; i < BLK; i++) {
+                    int32_t a = out[2u * i] < 0 ? -out[2u * i] : out[2u * i];
+                    poly_pw += (double)out[2u * i] * out[2u * i] + (double)out[2u * i + 1u] * out[2u * i + 1u];
+                    if (a > pk) pk = a;
+                }
+            }
+            fresh();                                /* the same note alone: its peak */
+            prj.snd[t3].engine = E_PULSE; prj.snd[t3].p[P_S0] = 2;
+            prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_SUS] = 15; prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_REL] = 4;
+            ev_push(EV_ON, t3, 48, 15, 0, 0);
+            for (b = 0; b < 60u; b++) {
+                uint32_t i;
+                block();
+                if (b >= 20u) for (i = 0; i < BLK; i++) { int32_t a = out[2u * i] < 0 ? -out[2u * i] : out[2u * i]; if (a > pk1) pk1 = a; }
+            }
+            CHECK(pk < pk1 * 2 + pk1 / 2, "14. a four-note chord peaks at %d, a single note at %d (more than 2.5 times)", pk, pk1);
+            ev_push(EV_ON, t3, 48, 15, FX_CHD, 5);
+            for (b = 0; b < 4u; b++) block();
+        }
+        mono_pw = 0;
+        CHECK(poly_pw > 1e9, "14. a chord is silent (%g)", poly_pw);
+        ev_push(EV_OFF, t3, 48, 0, 0, 0);
+        for (b = 0, guard = 0; guard++ < 1500u && (tk[t3].stage || xv[t3][0].stage || xv[t3][1].stage || xv[t3][2].stage); b++) block();
+        CHECK(!xv[t3][0].stage && !xv[t3][1].stage && !xv[t3][2].stage, "14. the chord's voices never end");
+        /* NOISE has no voices; the page and the stored value */
+        fresh();
+        prj.snd[t3].engine = E_NOISE;
+        prj.snd[t3].pad = 3u << 4;
+        ev_push(EV_ON, t3, 48, 15, FX_CHD, 0);
+        ev_push(EV_ON, t3, 50, 15, 0, 0);
+        for (b = 0; b < 4u; b++) block();
+        CHECK(!xv[t3][0].stage && !xv[t3][1].stage && !xv[t3][2].stage, "14. NOISE: a chord or a second note made voices");
+        CHECK(sp_n(t3) == 6u && sp_n(0) == 7u && sp_at(0, 2) == SP_POLY, "14. the POLY page: PULSE 7 pages with POLY third (%u, %u), NOISE %u", sp_n(0), sp_at(0, 2), sp_n(t3));
+        prj.snd[0].engine = E_PULSE; prj.snd[0].pad = 0;
+        { uint32_t pn = SND_POLY(0); fresh(); prj.snd[0].engine = E_PULSE; page = PG_SOUND; cur_trk = 0; snd_page = 2; knob(0, 5); pn = SND_POLY(0);
+          CHECK(pn == 4u, "14. the POLY knob: %u (want 4)", pn);
+          knob(0, -9); CHECK(SND_POLY(0) == 1u, "14. the POLY knob down: %u (want 1)", SND_POLY(0)); }
+        fx_text(0, FX_CHD, 1, got);
+        CHECK(!strcmp(got, "MIN"), "14. CHD 1 reads '%s' (want MIN)", got);
+        printf("14. POLY and CHD: voices with their own envelopes, a chord, OFF releases all: %s\n", fails ? "NO" : "ok");
+    }
     /* the SLICE engine's first sound chops (the markers and the slice keys), the SAMPLER's plays the notes */
     prj_new();
     sound_preset(2, preset_first(E_SAMPLE));

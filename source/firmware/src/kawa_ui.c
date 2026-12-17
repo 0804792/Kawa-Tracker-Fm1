@@ -174,7 +174,7 @@ static void fx_text(uint32_t t, uint32_t fx, uint32_t fxv, char *s)   /* a trick
     s[0] = 0;
     switch (fx) {
     case FX_NONE: case FX_END: break;
-    case FX_ARP: str_cat(s, CHORDS[fxv % 14u].name[lang]); break;
+    case FX_ARP: case FX_CHD: str_cat(s, CHORDS[fxv % 14u].name[lang]); break;
     case FX_ROLL: *s++ = 'X'; fmt_u(s, ROLL_N[fxv < 9u ? fxv : 8u], 0); break;
     case FX_BEND: case FX_PITCH: case FX_VSL: case FX_PAN: fmt_s(s, v); break;
     case FX_CHANCE: s = fmt_u(s, fxv * 10u, 0); str_cat(s, "%"); break;
@@ -760,12 +760,13 @@ static void draw_fx_curve(int32_t x0, int32_t y0, int32_t w, int32_t h, const in
 }
 
 /* the SOUND page's pages: the FM track has its operators too */
-static uint32_t sp_n(uint32_t t) { return ENG(t) == E_FM || IS_KIT(ENG(t)) ? 8u : IS_SMP(ENG(t)) ? 7u : 6u; }
+static uint32_t sp_n(uint32_t t) { return ENG(t) == E_FM || IS_KIT(ENG(t)) ? 8u : IS_SMP(ENG(t)) || POLY_OK(ENG(t)) ? 7u : 6u; }
 static uint32_t sp_at(uint32_t t, uint32_t i)
 {
     if (ENG(t) == E_FM) return SP_LIST_FM[i % 8u];
     if (IS_KIT(ENG(t))) return SP_LIST_KIT[i % 8u];
     if (ENG(t) == E_SAMPLE) return (note_mode(t) == NM_SLICE ? SP_LIST_SLI : SP_LIST_SMP)[i % 7u];
+    if (POLY_OK(ENG(t))) return SP_LIST_POLY[i % 7u];
     return SP_LIST[i % 6u];
 }
 /* EDIT goes round SOUND, SOUND 2, (OPERATOR, OP ENVELOPE | SAMPLE EDIT), EFFECT, TABLE; LFO has its own two: LFO, MODULATION.
@@ -1277,6 +1278,15 @@ static void draw_sound(void)
                 g_text_c(116, 114, TR("PUIS ALGO SUR M", "THEN ALGO TO M", "LUEGO ALGO A M"), C_MID, T_CROP);
             }
             g_rect(222, 136 - m * 50 / 15, 6, m * 50 / 15, KNOB_COL[3]);
+        } else if (sp == SP_POLY) {            /* POLY: what the voices do */
+            uint32_t n = SND_POLY(t), v;
+            g_text(14, 62, TR("NOTES JOUEES ENSEMBLE", "NOTES SOUNDING AT ONCE", "NOTAS A LA VEZ"), C_TXT, T_CROP | T_BOLD);
+            g_text(14, 78, TR("CHAQUE NOTE A SON ENVELOPPE:", "EACH NOTE HAS ITS OWN ENVELOPE:", "CADA NOTA TIENE SU ENVOLVENTE:"), C_MID, T_CROP);
+            g_text(14, 90, TR("LES COURTES S'ETEIGNENT SEULES,", "SHORT ONES DECAY BY THEMSELVES,", "LAS CORTAS SE APAGAN SOLAS,"), C_MID, T_CROP);
+            g_text(14, 102, TR("UN OFF LES RELACHE TOUTES", "AN OFF RELEASES THEM ALL", "UN OFF LAS SUELTA TODAS"), C_MID, T_CROP);
+            g_text(14, 118, TR("ACC DANS UNE CASE: UN ACCORD", "CHD IN A CELL: A WHOLE CHORD", "ACO EN UNA CASILLA: ACORDE"), C_FAINT, T_CROP);
+            for (v = 0; v < 4u; v++)
+                g_rect(190 + (int32_t)v * 10, 62, 7, 7, v < n ? col : C_RULE);
         } else if (sp == SP_LFO) {
             int32_t x, py = 0, w = p[P_LFOW], dpt = p[P_LFOA];
             for (x = 0; x < 200; x++) {
@@ -1348,6 +1358,21 @@ static void draw_sound(void)
     }
     if (sp == SP_KEYS || sp == SP_KEYS2) {
         keys_cards(t, sp);
+        return;
+    }
+    if (sp == SP_POLY) {                        /* K1 POLY 1..4 */
+        char pv[4];
+        pv[0] = (char)('0' + (int)SND_POLY(t));
+        pv[1] = 0;
+        for (i = 0; i < 4u; i++) {
+            if (g_vis(144, 80)) {
+                g_rect((int32_t)i * 60, 144, 60, 80, C_BG);
+                if (i == 0u) card(0, 1, 146, 76, "POLY", pv, (int32_t)SND_POLY(t) - 1, 3);
+                else card(i, 1 + (int32_t)i * 60, 146, 76, "", "", 0, 0);
+            }
+            if (i == 0u) hint(0, "POLY", "", pv);
+            else hint_none(i);
+        }
         return;
     }
     if (e == E_SAMPLE && (sp == SP_SON1 || sp == SP_SON2)) {
@@ -2918,6 +2943,17 @@ static void knob(uint32_t i, int32_t d)
         if (sp == SP_TABLE) { undo_push_snd(t, 1); table_turn(t, i, d); break; }
         if (sp == SP_SMP) { undo_push_snd(t, 1); smp_edit_turn(t, i, d); break; }
         if (sp == SP_KEYS || sp == SP_KEYS2) { keys_turn(t, sp, i, d); break; }
+        if (sp == SP_POLY) {                    /* POLY: 1..4, in the sound's spare byte (bits 4-5) */
+            if (i == 0u) {
+                int32_t nv = clampi((int32_t)SND_POLY(t) + d, 1, 4);
+                if (nv != (int32_t)SND_POLY(t)) {
+                    undo_push_snd(t, 1);
+                    prj.snd[t].pad = (uint8_t)((prj.snd[t].pad & ~0x30u) | (uint32_t)(nv - 1) << 4);
+                    touched();
+                }
+            }
+            break;
+        }
         if (sp == SP_CHOP) {                    /* CHOP: K1 K2 move the marker, K3 the number of slices */
             sedit_t *cs = &prj.sed[t];
             if (i < 2u) {

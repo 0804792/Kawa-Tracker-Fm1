@@ -110,6 +110,8 @@ static void sound_preset(uint32_t t, uint32_t k)   /* a factory sound: SOUND and
         prj.snd[t].p[P_S0 + i] = pr->s[i];
     for (i = 0; i < 4u; i++)
         prj.snd[t].p[P_ATT + i] = pr->env[i];
+    if (pr->engine != E_SAMPLE)
+        prj.snd[t].pad &= POLY_OK(pr->engine) ? 0x30u : 0u;   /* (a sample's loop and ALIAS do not go on to another engine; POLY stays) */
     if (pr->engine == E_FM)
         fm_patch_load(t);
     if (pr->engine == E_SAMPLE) {
@@ -1169,6 +1171,8 @@ static void prj_sanitize(void)                  /* a loaded project: nothing out
             if (((s->pad >> 2) & 3u) > 2u) s->pad &= 3u;
             s->pad &= 15u;
         }
+        if (s->engine != E_SAMPLE)              /* (POLY, PULSE and WAVE: bits 4-5; a sample's loop and ALIAS are bits 0-3) */
+            s->pad &= POLY_OK(s->engine) ? 0x30u : 0u;
         if (s->sat > 15u) s->sat = 0;           /* (0.5: the SAT send, in what 0.4 kept as padding) */
         for (i = 0; i < NPARAM; i++) {
             const pdesc_t *d = &PDESC[s->engine][i];
