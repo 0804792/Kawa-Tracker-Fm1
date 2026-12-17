@@ -88,6 +88,66 @@ static uint8_t lv_mask = 0xFF;                  /* the tracks the live layer's p
 static uint32_t lfo_inc[11];                    /* the LFO's rates per chunk, from the tempo (kawa_seq.c) */
 
 /* ---- the effect of a track or of the master */
+/* ---- PD: phase distortion, as the CZ's. A wave is the phase bent by a few straight segments, then a cosine of it. DCW (0..255) bends it
+ * from a plain sine (0) to the wave's own limit (255). The last three are resonant: a sine of a faster phase under a window. */
+typedef struct {
+    uint32_t x[3], y[4], sl[4];                 /* the segments' starts (the first starts at 0), their phase there, their slope (Q16) */
+    uint32_t k;                                 /* a resonant wave: the sine's speed over the note's, Q8 */
+    uint8_t res;                                /* 0: a bent phase, 1..3: a resonant wave with the window SAW, TRIANGLE, TRAPEZOID */
+} pdw_t;
+static void pd_build(pdw_t *w, uint32_t wave, uint32_t dcw)
+{
+    uint32_t b, s0, s1, a1, dq, i;
+    if (dcw > 255u) dcw = 255u;
+    b = (255u - dcw) * 8421505u;                /* half the way to the limit (0.5 = a sine), Q32 */
+    if (b > 0x80000000u) b = 0x80000000u;
+    if (b < 0x04000000u) b = 0x04000000u;
+    s0 = 0x80000000u / (b >> 16);               /* 0.5 / b, Q16 */
+    s1 = 0x80000000u / ((0u - b) >> 16);        /* 0.5 / (1 - b) */
+    for (i = 0; i < 4u; i++) {
+        w->y[i] = 0;
+        w->sl[i] = 0;
+        if (i < 3u) w->x[i] = 0xFFFFFFFFu;
+    }
+    w->res = 0;
+    w->k = 256u;
+    switch (wave & 7u) {
+    case 0:                                     /* SAW: the first half of the cosine is squeezed in front of the cycle */
+        w->x[0] = b; w->sl[0] = s0; w->y[1] = 0x80000000u; w->sl[1] = s1;
+        break;
+    case 1: case 2:                             /* SQUARE, PULSE: it waits, goes over to the other side quickly, waits again */
+        a1 = wave == 1u ? 0x80000000u - b : (0x80000000u - b) >> 1;
+        w->x[0] = a1; w->x[1] = a1 + b; w->x[2] = 0u - b;
+        w->sl[1] = s0; w->y[2] = 0x80000000u; w->y[3] = 0x80000000u; w->sl[3] = s0;
+        break;
+    case 3:                                     /* DOUBLE SINE: a sine and more in the first half, less in the second */
+        dq = 65536u - (b >> 15);
+        w->x[0] = 0x80000000u; w->sl[0] = 65536u + dq;
+        w->y[1] = (uint32_t)(((uint64_t)0x80000000u * w->sl[0]) >> 16); w->sl[1] = 65536u - dq;
+        break;
+    case 4:                                     /* SAW-PULSE: a saw in the first half, then it waits */
+        w->x[0] = b >> 1; w->x[1] = 0x80000000u;
+        w->sl[0] = s0; w->y[1] = 0x40000000u; w->sl[1] = s1; w->y[2] = 0x80000000u;
+        break;
+    default:                                    /* RESONANCE I, II, III: the sine runs up to 16 times faster */
+        w->res = (uint8_t)(wave - 4u);
+        w->k = 256u + dcw * 15u;
+        break;
+    }
+}
+static int32_t pd_eval(const pdw_t *w, uint32_t ph)
+{
+    if (w->res) {
+        uint32_t tri = ph < 0x80000000u ? ph >> 16 : (0u - ph) >> 16;   /* 0..32768 */
+        int32_t win = w->res == 1u ? (int32_t)((0xFFFFFFFFu - ph) >> 17) : w->res == 2u ? (int32_t)tri : (int32_t)(tri > 16384u ? 32767u : tri * 2u);
+        return (int32_t)(((int64_t)sine((uint32_t)(((uint64_t)ph * w->k) >> 8) + 0x40000000u) * win) >> 15);
+    } else {
+        uint32_t seg = (uint32_t)(ph >= w->x[0]) + (uint32_t)(ph >= w->x[1]) + (uint32_t)(ph >= w->x[2]);
+        uint32_t y = w->y[seg] + (uint32_t)(((uint64_t)(ph - (seg ? w->x[seg - 1u] : 0u)) * w->sl[seg]) >> 16);
+        return sine(y + 0x40000000u);
+    }
+}
+
 typedef struct {
     int32_t lp, bp, hold, tone;
     uint32_t n, ph;
@@ -184,6 +244,7 @@ typedef struct {
     int8_t tb_tr, tb_vsl;                       /* its step's semitones, its volume slide */
     uint32_t tb_cnt;                            /* frames into its step */
     uint32_t gt;                                /* GATE: frames until the note lets go (0: none) */
+    int32_t dcal;                               /* PD: the level (the DCA) of the envelope, Q16 */
     fxs_t fx;
 } trk_t;
 static uint32_t vsl_k = 272u;                   /* a VSL unit per chunk: 65536 x CHUNK / the row's frames (seq_tempo) */
@@ -689,12 +750,12 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
     v->bend = 0;
     v->arp_n = 0;
     v->shape = (uint8_t)p[P_SHAPE];
-    v->crush = (uint8_t)p[P_CRUSH];
+    v->crush = (uint8_t)(e == E_PD ? 0 : p[P_CRUSH]);   /* (PD: that knob is ENV>DCA) */
     v->vib = (uint8_t)(e == E_FM ? 0 : p[P_VIB]);
     if (nm == NM_NOTE) {
         int32_t gv;
         int fg = trick(k, FX_GLIDE, &gv);
-        int glide = (fg || (e <= E_NOISE && p[P_GLIDE])) && v->stage && v->stage < 4u;
+        int glide = (fg || (IS_OSC(e) && p[P_GLIDE])) && v->stage && v->stage < 4u;
         if (glide) {
             v->ptgt = pt;
             v->glide = fg ? 1 + gv * gv / 6 : 1 + p[P_GLIDE] * p[P_GLIDE] / 6;
@@ -702,7 +763,7 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
             v->pitch = v->ptgt = pt;
             v->glide = 0;
             v->sweep = e <= E_NOISE ? p[P_SWEEP] * 512 : 0;
-            if (v->env < 6000 && e <= E_WAVE)
+            if (v->env < 6000 && (e <= E_WAVE || e == E_PD))
                 v->ph = v->ph2 = 0;             /* the same start every time (chip punch), when it cannot click */
         }
         if (trick(k, FX_ARP, &sv) && sv >= 0 && sv < 14) {
@@ -1000,7 +1061,7 @@ static void track_chunk(uint32_t t, int32_t *out)
     int32_t raw[CHUNK], pit, gain, tgt, da, amp, amp0, fxt = p[P_FXT], fxa, fxb = p[P_FXB], fxm = p[P_FXM];
     kit_nx = 0;
     gate_tick(t);
-    int32_t ton = TON_A[clampi(IS_KIT(e) ? p[P_KTON] : IS_SMP(e) ? p[P_STON] : p[P_TON], 0, 15)];
+    int32_t ton = TON_A[clampi(IS_KIT(e) ? p[P_KTON] : IS_SMP(e) ? p[P_STON] : e == E_PD ? 15 : p[P_TON], 0, 15)];   /* (PD: that knob is ENV>DCW) */
     if (v->fxo & 1u) fxt = v->fxo_t;            /* a cell's EFFECT commands: this track's effect, until the song stops */
     fxa = (v->fxo & 2u) ? v->fxo_a : fxa_q3(p[P_FXA], fxt);
     if (v->fxo & 4u) fxb = v->fxo_b;
@@ -1021,6 +1082,15 @@ static void track_chunk(uint32_t t, int32_t *out)
         v->env -= ENV_RATE[p[P_REL] & 15] >> 1;
         if (v->env <= 0) { v->env = 0; v->stage = 0; }
         break;
+    }
+    if (e == E_PD) {                            /* the DCA: the envelope shapes the level this far (15: all of it; 0: the level holds while the note does) */
+        if (v->stage == 4u) {
+            v->dcal -= ENV_RATE[p[P_REL] & 15] >> 1;
+            if (v->dcal < 0) v->dcal = 0;
+        } else if (v->stage)
+            v->dcal = 65535 - (int32_t)(((int64_t)(65535 - v->env) * (p[P_EDCA] & 15) * 4369) >> 16);
+        else
+            v->dcal = 0;
     }
     env_now[t] = (uint16_t)v->env;
     env_stage[t] = v->stage;
@@ -1059,15 +1129,28 @@ static void track_chunk(uint32_t t, int32_t *out)
         v->volq = clampi(v->volq + (v->vslide + v->tb_vsl) * (int32_t)vsl_k, 0, 15 << 16);
         v->vol = (uint8_t)(v->volq >> 16);
     }
-    if (e <= E_NOISE && active) {
+    if (IS_OSC(e) && active) {
         uint32_t inc, inc2 = 0, duty = 0x80000000u, ph = v->ph, ph2 = v->ph2;
         int32_t m = crush_mask(v->crush), lp = v->lp, det = p[P_DETUNE];
         int uni = (lv_mask >> t & 1u) ? lv_uni : 0;
+        pdw_t pdw1, pdw2;
+        uint32_t pdw2on = 0;
         if (e == E_NOISE)
             pit += 48 * 256;                    /* the noise clock runs four octaves over the note */
         inc = pitch_inc(pit);
-        if (e != E_NOISE && (uni || det))
+        if (e != E_NOISE && e != E_PD && (uni || det))
             inc2 = uni == 2 ? inc >> 1 : inc + (inc >> 7) + (uint32_t)(((uint64_t)inc * (uint32_t)det) >> 11);
+        if (e == E_PD) {                        /* the DCW: the knob, the envelope and the LFO; both lines bend by it */
+            int32_t dcw = p[P_DCW] * 17 + (int32_t)(((int64_t)v->env * p[P_EDCW] * 17) >> 16);
+            if (dest == LFD_SHAPE) dcw += (v->lfo * 128) >> 15;
+            dcw = clampi(dcw, 0, 255);
+            pd_build(&pdw1, (uint32_t)v->shape & 7u, (uint32_t)dcw);
+            pdw2on = (uint32_t)clampi(p[P_WAVE2], 0, 8);
+            if (pdw2on) {
+                pd_build(&pdw2, pdw2on - 1u, (uint32_t)dcw);
+                inc2 = inc + (uint32_t)(((uint64_t)inc * (uint32_t)det) >> 9);
+            }
+        }
         if (e == E_PULSE) {
             static const uint32_t DUTY[4] = {0x20000000u, 0x40000000u, 0x80000000u, 0xC0000000u};
             if (v->shape < 4u && dest != LFD_SHAPE)
@@ -1085,6 +1168,13 @@ static void track_chunk(uint32_t t, int32_t *out)
                 if (inc2) {
                     s += (ph2 < duty ? 32767 : -32767) + blep(ph2, inc2) - blep(ph2 - duty, inc2);
                     s = (int32_t)(((int64_t)s * 23170) >> 15);
+                    ph2 += inc2;
+                }
+            } else if (e == E_PD) {
+                s = pd_eval(&pdw1, ph);
+                ph += inc;
+                if (pdw2on) {
+                    s = (int32_t)(((int64_t)(s + pd_eval(&pdw2, ph2)) * 23170) >> 15);
                     ph2 += inc2;
                 }
             } else if (e == E_WAVE) {
@@ -1191,7 +1281,7 @@ static void track_chunk(uint32_t t, int32_t *out)
     if (!active && !v->amp)
         return;
     /* the envelope and the note's volume, ramped over the chunk */
-    gain = (int32_t)(((uint32_t)v->env * (uint32_t)v->env) >> 17);
+    gain = e == E_PD ? (int32_t)(((uint32_t)v->dcal * (uint32_t)v->dcal) >> 17) : (int32_t)(((uint32_t)v->env * (uint32_t)v->env) >> 17);
     tgt = (int32_t)(((int64_t)gain * ((v->volq * 18) >> 16)) >> 8);   /* vol 15 -> ~1.05 x gain */
     tgt = (int32_t)(((int64_t)tgt * ((p[P_VOL] & 15) * 5461)) >> 16);   /* MIX VOLUME: 12 = x 1 (no division) */
     if (dest == LFD_VOL)

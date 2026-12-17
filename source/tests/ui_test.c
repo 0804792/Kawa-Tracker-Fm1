@@ -1057,7 +1057,7 @@ int main(void)
         fresh();
         for (k = 0; k < NPRESET; k++)
             if (PRESETS[k].engine == E_DIGI) dig = k;
-        CHECK(dig && E_N == 7u, "28. DIGIDRUM is an engine and a factory sound");
+        CHECK(dig && E_N == 8u && E_PD == 7u, "28. DIGIDRUM is an engine and a factory sound (PD follows it)");
         CHECK(!strcmp(ENGINE_NAMES[1][E_KIT], "DRUMSYN") && !strcmp(ENGINE_NAMES[1][E_DIGI], "DIGIDRUM"), "28. the engines are called DRUMSYN and DIGIDRUM");
         cur_trk = 4;
         sound_preset(4, dig);

@@ -13,15 +13,15 @@ static const char *const LANG_CODE[LANG_N] = {"FR", "EN", "ES"};
 #define SRC_N (NUSR + PRE_N)                  /* the sources: the entries (MY 1 ..), then the presets (kawa_presets.h) */
 #define NUSR 16u                               /* the user samples, entries of any size (kawa_sysex.c) */
 #define NTRK 6u                                /* six tracks: the FM-1's audio interrupt keeps a wide margin */
-enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_DIGI, E_N };   /* E_KIT is DRUMSYN, E_DIGI DIGIDRUM (a kit of the factory sounds); new ones go on the end: songs keep the numbers */
+enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_DIGI, E_PD, E_N };   /* E_KIT is DRUMSYN, E_DIGI DIGIDRUM (a kit of the factory sounds); new ones go on the end: songs keep the numbers */
 #define E_SAMPLER_V6 6u                         /* formats 4 to 6: the notes-only sample engine; it is the SAMPLE engine, MODE NOTES, now */
 #define IS_SMP(e) ((e) == E_SAMPLE)
 #define IS_KIT(e) ((e) == E_KIT || (e) == E_DIGI)   /* the engines played as 16 drums on the 16 keys */
-static const char *const ENGINE_NAMES[LANG_N][E_N] = {{"CARRE", "ONDE", "BRUIT", "FM", "DRUMSYN", "ECHANT", "DIGIDRUM"},
-                                                      {"PULSE", "WAVE", "NOISE", "FM", "DRUMSYN", "SAMPLE", "DIGIDRUM"},
-                                                      {"PULSO", "ONDA", "RUIDO", "FM", "DRUMSYN", "SAMPLE", "DIGIDRUM"}};
+static const char *const ENGINE_NAMES[LANG_N][E_N] = {{"CARRE", "ONDE", "BRUIT", "FM", "DRUMSYN", "ECHANT", "DIGIDRUM", "PD"},
+                                                      {"PULSE", "WAVE", "NOISE", "FM", "DRUMSYN", "SAMPLE", "DIGIDRUM", "PD"},
+                                                      {"PULSO", "ONDA", "RUIDO", "FM", "DRUMSYN", "SAMPLE", "DIGIDRUM", "PD"}};
 #define ENGINE_NAME ENGINE_NAMES[lang]
-static const uint8_t ENGINE_ICON[E_N] = {ICO_PULSE, ICO_WAVE, ICO_NOISE, ICO_FM, ICO_KIT, ICO_SAMPLE, ICO_KIT};
+static const uint8_t ENGINE_ICON[E_N] = {ICO_PULSE, ICO_WAVE, ICO_NOISE, ICO_FM, ICO_KIT, ICO_SAMPLE, ICO_KIT, ICO_WAVE};
 
 /* ---- themes (OPTIONS, KNOB 1): the screen's colours. KAWA is the look of 0.1 */
 typedef struct {
@@ -70,6 +70,9 @@ enum { P_S0, P_S1, P_S2, P_S3, P_S4, P_S5, P_S6, P_S7, P_ATT, P_DEC, P_SUS, P_RE
        P_FXT, P_FXA, P_FXB, P_FXM, P_LFOD, P_LFOR, P_LFOA, P_LFOW, P_MENVA, P_MVELA, P_MENVP, P_MLFRT };
 /* SOUND for PULSE / WAVE / NOISE */
 enum { P_SHAPE = 0, P_SWEEP, P_VIB, P_TON, P_CRUSH, P_DETUNE, P_ARPV, P_GLIDE };
+/* the PD engine (a phase-distortion voice, as the CZ): SOUND 1 and 2 take the same eight places, so everything that is the same for the tonal engines stays */
+enum { P_DCW = P_SWEEP, P_EDCW = P_TON, P_EDCA = P_CRUSH, P_WAVE2 = P_ARPV };   /* DCW (the tone), ENV>DCW, ENV>DCA (how far the envelope shapes the level), the second line's wave */
+#define IS_OSC(e) ((e) <= E_NOISE || (e) == E_PD)    /* the engines that make a note from an oscillator (a glide, a sweep, a detune) */
 /* FM */
 enum { P_FMPAT = 0, P_FMALG, P_FMRAT, P_FMFB, P_FMBRI, P_FMMEG, P_FMDET, P_FMVIB };
 /* KIT */
@@ -88,6 +91,15 @@ static const char *const L_DUTY[] = {"12%", "25%", "50%", "75%", "PWM", "12%", "
 static const char *const L_WAVE[] = {"TRI", "SCIE", "SINUS", "DOUX", "GB", "ORGUE", "VOIX", "FM",
                                      "TRI", "SAW", "SINE", "SOFT", "GB", "ORGAN", "VOICE", "FM",
                                      "TRI", "SIERRA", "SENO", "SUAVE", "GB", "ORGANO", "VOZ", "FM"};
+static const char *const L_PDW[] = {"SCIE", "CARRE", "IMPUL", "DBL SIN", "S-IMPUL", "R1 SCIE", "R2 TRI", "R3 TRAP",
+                                    "SAW", "SQUARE", "PULSE", "DBL SINE", "S-PULSE", "R1 SAW", "R2 TRI", "R3 TRAP",
+                                    "SIERRA", "CUADRADA", "PULSO", "DBL SENO", "S-PULSO", "R1 SIERRA", "R2 TRI", "R3 TRAP"};   /* PD: the CZ's eight waves */
+static const char *const L_PDW2[] = {"NON", "SCIE", "CARRE", "IMPUL", "DBL SIN", "S-IMPUL", "R1 SCIE", "R2 TRI", "R3 TRAP",
+                                     "OFF", "SAW", "SQUARE", "PULSE", "DBL SINE", "S-PULSE", "R1 SAW", "R2 TRI", "R3 TRAP",
+                                     "NO", "SIERRA", "CUADRADA", "PULSO", "DBL SENO", "S-PULSO", "R1 SIERRA", "R2 TRI", "R3 TRAP"};   /* (the second line: off, or one of them) */
+static const char *const L_LFODP[] = {"AUCUN", "HAUTEUR", "VOLUME", "EFFET A", "PANO", "DCW",
+                                      "NONE", "PITCH", "VOLUME", "EFFECT A", "PAN", "DCW",
+                                      "NADA", "ALTURA", "VOLUMEN", "EFECTO A", "PANEO", "DCW"};   /* (PD: the LFO's SHAPE target is the DCW) */
 static const char *const L_NOISE[] = {"LONG", "METAL", "LONG", "METAL", "LARGO", "METAL"};
 static const char *const L_DUR[] = {"1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "TOUT", "FIN",
                                     "1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "ALL", "END",
@@ -148,6 +160,13 @@ static const char *const L_LFOW[] = {"SINUS", "TRIANGLE", "CARRE", "SCIE", "HASA
                       {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0}, {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, \
                       {PDN("DESACC", "DETUNE", "DESAFIN"), 0, 15, K_NUM, 0}, {PDN("ARP VIT", "ARP SPD", "ARP VEL"), 1, 8, K_NUM, 0}, \
                       {PDN("GLISSE", "GLIDE", "GLISA"), 0, 15, K_NUM, 0}
+#define PD_LFO_PD {PDN("CIBLE", "TARGET", "DESTINO"), 0, LFD_N - 1, K_LIST, L_LFODP}, {PDN("VITESSE", "RATE", "VELOC"), 0, 10, K_LIST, L_LFOR}, \
+                  {PDN("PROFOND", "DEPTH", "PROFUND"), 0, 15, K_NUM, 0}, {PDN("ONDE", "WAVE", "ONDA"), 0, 4, K_LIST, L_LFOW}
+/* PD's SOUND 1 and 2: WAVE 1, DCW, VIBRATO, ENV>DCW | ENV>DCA, DETUNE (the second line), WAVE 2, GLIDE */
+#define PD_REST {PDN("DCW", "DCW", "DCW"), 0, 15, K_NUM, 0}, {PDN("VIBRATO", "VIBRATO", "VIBRATO"), 0, 15, K_NUM, 0}, \
+                {PDN("ENV>DCW", "ENV>DCW", "ENV>DCW"), -15, 15, K_SIGN, 0}, {PDN("ENV>DCA", "ENV>DCA", "ENV>DCA"), 0, 15, K_NUM, 0}, \
+                {PDN("DESACC", "DETUNE", "DESAFIN"), 0, 15, K_NUM, 0}, {PDN("ONDE 2", "WAVE 2", "ONDA 2"), 0, 8, K_LIST, L_PDW2}, \
+                {PDN("GLISSE", "GLIDE", "GLISA"), 0, 15, K_NUM, 0}
 #define PD_SHAPE PDN("FORME", "SHAPE", "FORMA")
 static const pdesc_t PDESC[E_N][NPARAM] = {
     {{PD_SHAPE, 0, 4, K_LIST, L_DUTY}, PD_TONAL_REST, PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
@@ -175,6 +194,8 @@ static const pdesc_t PDESC[E_N][NPARAM] = {
      {PDN("DECLIN", "DECAY", "CAIDA"), -8, 8, K_SIGN, 0}, {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0}, PD_NONE, PD_NONE,
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
+    /* PD: phase distortion, as the CZ's: two lines (WAVE 1 and 2), one DCW (the tone) shaped by the envelope and the LFO, and DCA (the level) */
+    {{PDN("ONDE 1", "WAVE 1", "ONDA 1"), 0, 7, K_LIST, L_PDW}, PD_REST, PD_ENV, PD_MIX, PD_FX, PD_LFO_PD, PD_MOD},
 };
 /* the pages of the SOUND page (EDIT again: the next one); the FM track has two more: its operators; a SAMPLE
  * track one: its sample's edit. Every track has its TABLE last */
@@ -266,6 +287,21 @@ static const preset_t PRESETS[] = {
     {{"MON SAMPLE 15", "MY SAMPLE 15", "MI SAMPLE 15"}, E_SAMPLE, {14, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
     {{"MON SAMPLE 16", "MY SAMPLE 16", "MI SAMPLE 16"}, E_SAMPLE, {15, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
     {{"DIGIDRUM", "DIGIDRUM", "DIGIDRUM"}, E_DIGI, {0, 0, 0, 0, 0, 15, 0, 0}, {0, 15, 15, 15}},
+    /* PD (the CZ's way): WAVE 1, DCW, VIBRATO, ENV>DCW, ENV>DCA, DETUNE, WAVE 2 (0 off), GLIDE | A D S R. Each is an approximation of a classic CZ sound */
+    {{"CZ CUIVRES", "CZ BRASS", "CZ METALES"}, E_PD, {0, 4, 2, 9, 15, 3, 1, 0}, {2, 8, 12, 6}},
+    {{"CZ CORDES", "CZ STRINGS", "CZ CUERDAS"}, E_PD, {0, 6, 3, 3, 15, 6, 1, 0}, {9, 9, 12, 10}},
+    {{"CZ BASSE", "CZ BASS", "CZ BAJO"}, E_PD, {1, 3, 0, 10, 15, 0, 0, 0}, {0, 7, 6, 3}},
+    {{"CZ PIANO EL", "CZ E.PIANO", "CZ PIANO EL"}, E_PD, {3, 5, 0, 8, 15, 2, 4, 0}, {0, 9, 3, 5}},
+    {{"CZ ORGUE", "CZ ORGAN", "CZ ORGANO"}, E_PD, {3, 9, 0, 0, 15, 3, 4, 0}, {1, 9, 15, 4}},
+    {{"CZ FLUTE", "CZ FLUTE", "CZ FLAUTA"}, E_PD, {0, 1, 4, 2, 15, 0, 0, 0}, {4, 8, 13, 7}},
+    {{"CZ PIZZ", "CZ PLUCK", "CZ PUNTEO"}, E_PD, {4, 8, 0, 12, 15, 0, 0, 0}, {0, 6, 0, 4}},
+    {{"CZ CLOCHE", "CZ BELL", "CZ CAMPANA"}, E_PD, {5, 9, 0, 6, 15, 7, 7, 0}, {0, 12, 0, 10}},
+    {{"CZ CLAVIER", "CZ CLAV", "CZ CLAVE"}, E_PD, {2, 10, 0, 8, 15, 0, 0, 0}, {0, 5, 0, 3}},
+    {{"CZ LEAD", "CZ LEAD", "CZ LEAD"}, E_PD, {0, 9, 3, 4, 15, 5, 1, 3}, {0, 7, 12, 5}},
+    {{"CZ RESO", "CZ RESO", "CZ RESO"}, E_PD, {5, 6, 0, 12, 15, 0, 0, 0}, {0, 8, 6, 5}},
+    {{"CZ NAPPE", "CZ PAD", "CZ COLCHON"}, E_PD, {0, 3, 2, 4, 8, 7, 2, 0}, {10, 10, 13, 11}},
+    {{"CZ BALAYAGE", "CZ SWEEP", "CZ BARRIDO"}, E_PD, {0, 2, 0, 14, 0, 4, 1, 0}, {11, 9, 15, 9}},
+    {{"CZ VOIX", "CZ VOICE", "CZ VOZ"}, E_PD, {7, 4, 3, 5, 15, 0, 0, 0}, {3, 8, 11, 8}},
 };
 #define KIT_DEMO 6                              /* the demo's kit (its first knob): SNES */
 #define NPRESET ((uint8_t)(sizeof(PRESETS) / sizeof(PRESETS[0])))

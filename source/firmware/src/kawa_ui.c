@@ -188,8 +188,8 @@ static void fx_text(uint32_t t, uint32_t fx, uint32_t fxv, char *s)   /* a trick
         break;
     case FX_HOP: fmt_u(s, (fxv & 31u) + 1u, 0); break;     /* the row it goes to */
     case FX_SHAPE: {
-        uint32_t e = ENG(t), n = e == E_PULSE ? 5u : e == E_WAVE ? 8u : e == E_NOISE ? 2u : 0u, i;
-        const char *const *l = e == E_PULSE ? L_DUTY : e == E_WAVE ? L_WAVE : L_NOISE;
+        uint32_t e = ENG(t), n = e == E_PULSE ? 5u : e == E_WAVE || e == E_PD ? 8u : e == E_NOISE ? 2u : 0u, i;
+        const char *const *l = e == E_PULSE ? L_DUTY : e == E_WAVE ? L_WAVE : e == E_PD ? L_PDW : L_NOISE;
         const char *w;
         if (!n) { fmt_u(s, fxv, 0); break; }
         w = l[lang * n + (e == E_PULSE ? (fxv < 4u ? fxv : 4u) : e == E_NOISE ? (fxv ? 1u : 0u) : fxv % n)];
@@ -1262,15 +1262,15 @@ static void draw_sound(void)
     if (g_vis(40, 102)) {
         g_rect(0, 40, 240, 104, C_BG);           /* (to the cards at 144: no row left unpainted) */
         if (sp == SP_SON1) {                    /* the engines: the factory sound's (PRESETS), or ARP + PRESETS (FM: one track only) */
-            static const char *const E3[LANG_N][E_N] = {{"CAR", "OND", "BRU", "FM", "DSY", "SMP", "DIG"},
-                                                         {"PUL", "WAV", "NOI", "FM", "DSY", "SMP", "DIG"},
-                                                         {"PUL", "OND", "RUI", "FM", "DSY", "SMP", "DIG"}};
-            for (i = 0; i < E_N; i++) {
-                int32_t x = 4 + (int32_t)i * 33;
+            static const char *const E3[LANG_N][E_N] = {{"CAR", "OND", "BRU", "FM", "DSY", "SMP", "DIG", "PD"},
+                                                         {"PUL", "WAV", "NOI", "FM", "DSY", "SMP", "DIG", "PD"},
+                                                         {"PUL", "OND", "RUI", "FM", "DSY", "SMP", "DIG", "PD"}};
+            for (i = 0; i < E_N; i++) {          /* (eight of them: 29 a tile) */
+                int32_t x = 3 + (int32_t)i * 29;
                 int on = i == e, off = i == E_FM && !fm_free(t);
-                g_rrect(x, 41, 32, 14, on ? col : C_BG2);
-                g_icon(x + 2, 44, ENGINE_ICON[i], on ? C_INK : off ? C_RULE : col, 1);
-                g_text(x + 11, 41, E3[lang][i], on ? C_INK : off ? C_RULE : C_TXT, T_CROP | (on ? T_BOLD : 0));
+                g_rrect(x, 41, 28, 14, on ? col : C_BG2);
+                g_icon(x + 1, 44, ENGINE_ICON[i], on ? C_INK : off ? C_RULE : col, 1);
+                g_text(x + 9, 41, E3[lang][i], on ? C_INK : off ? C_RULE : C_TXT, T_CROP | (on ? T_BOLD : 0));
             }
         } else {                                /* the page's name, and where it is among them: EDIT goes round */
             uint8_t gl[8];
@@ -1361,6 +1361,18 @@ static void draw_sound(void)
             }
             if (p[P_FXT] == FXT_OFF && (p[P_MENVA] || p[P_MVELA]))
                 g_text(12, 130, TR("(CHOISIS UN EFFET: EDIT)", "(PICK AN EFFECT: EDIT)", "(ELIGE UN EFECTO: EDIT)"), C_REC, T_CROP);
+        } else if (e == E_PD) {
+            pdw_t pw;
+            int32_t x, py = 0, mid = 60 + 38;
+            pd_build(&pw, (uint32_t)p[P_SHAPE] & 7u, (uint32_t)(p[P_DCW] * 17));
+            for (x = 0; x < 120; x++) {         /* two cycles of the wave, at the DCW knob */
+                int32_t vy = mid - pd_eval(&pw, (uint32_t)x * (0x80000000u / 120u) * 4u) * 36 / 32767;
+                if (x) { g_line(12 + x - 1, py, 12 + x, vy, col); g_line(13 + x - 1, py, 13 + x, vy, col); }
+                py = vy;
+            }
+            g_text(150, 62, TR("ENV: ADSR", "ENV: ADSR", "ENV: ADSR"), C_FAINT, T_CROP);
+            g_text(150, 78, pd_value(&PDESC[e][P_SHAPE], p[P_SHAPE]), C_TXT, T_CROP | T_BOLD);
+            g_text(150, 94, p[P_EDCA] ? TR("NIVEAU: ENV", "LEVEL: ENV", "NIVEL: ENV") : TR("NIVEAU: TENU", "LEVEL: HELD", "NIVEL: FIJO"), C_MID, T_CROP);
         } else if (e <= E_NOISE) {
             draw_wave(12, 60, 120, 76, e, (uint32_t)p[P_SHAPE], col);
             draw_wave(13, 60, 120, 76, e, (uint32_t)p[P_SHAPE], col);

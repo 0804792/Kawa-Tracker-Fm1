@@ -18,6 +18,27 @@ static void block(void)
     app_audio(out, BLK);
 }
 
+
+/* what a run of blocks sounded like: the left channel's peak, its power, and the power of its first difference (the high end) */
+typedef struct { double pw, hf; int32_t pk; } meas_t;
+static meas_t meas(uint32_t nb)
+{
+    meas_t m = {0, 0, 0};
+    uint32_t b, i;
+    int32_t prev = 0;
+    for (b = 0; b < nb; b++) {
+        block();
+        for (i = 0; i < BLK; i++) {
+            int32_t a = out[2u * i], d = a - prev;
+            prev = a;
+            m.pw += (double)a * a;
+            m.hf += (double)d * d;
+            if ((a < 0 ? -a : a) > m.pk) m.pk = a < 0 ? -a : a;
+        }
+    }
+    return m;
+}
+
 static uint32_t rows_seen[64], nrows;
 static void play_rows(uint32_t n)               /* plays until n rows have started, noting each */
 {
@@ -1069,6 +1090,110 @@ int main(void)
         knob(0, -3); knob(1, 4);
         CHECK(SND_GATE(0) == 4u && SND_POLY(0) == 1u, "16. a gate at POLY 1: %u, POLY %u", SND_GATE(0), SND_POLY(0));
         printf("16. GATE: a note lets go by itself, its own time per voice, a chop hit's length: %s\n", fails ? "NO" : "ok");
+    }
+    /* 17. PD: the CZ's phase distortion: eight waves, the DCW from the knob, the envelope and the LFO, the level (DCA) held or shaped, a second line */
+    {
+        uint32_t t3 = 3u, w, k, n;
+        meas_t m0, m1, m2;
+        double hfr0, hfr1, seen[8], seenp[8];
+        #define PDSETUP() do { fresh(); prj.snd[t3].engine = E_PD; \
+            prj.snd[t3].p[P_SHAPE] = 0; prj.snd[t3].p[P_DCW] = 8; prj.snd[t3].p[P_VIB] = 0; prj.snd[t3].p[P_EDCW] = 0; prj.snd[t3].p[P_EDCA] = 15; \
+            prj.snd[t3].p[P_DETUNE] = 0; prj.snd[t3].p[P_WAVE2] = 0; prj.snd[t3].p[P_GLIDE] = 0; \
+            prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_DEC] = 0; prj.snd[t3].p[P_SUS] = 15; prj.snd[t3].p[P_REL] = 6; \
+            prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_VERB] = 0; prj.snd[t3].p[P_ECHO] = 0; prj.snd[t3].p[P_FXT] = FXT_OFF; prj.snd[t3].p[P_LFOD] = 0; prj.snd[t3].p[P_LFOA] = 0; } while (0)
+        /* the factory sounds */
+        for (n = 0, k = 0; k < NPRESET; k++) n += PRESETS[k].engine == E_PD;
+        CHECK(n >= 12u && PRESETS[preset_first(E_PD)].engine == E_PD, "17. %u PD sounds (want 12 or more)", n);
+        PDSETUP();
+        sound_preset(t3, preset_first(E_PD));
+        CHECK(prj.snd[t3].engine == E_PD && prj.snd[t3].p[P_DCW] > 0, "17. a PD sound loads: engine %u DCW %d", prj.snd[t3].engine, prj.snd[t3].p[P_DCW]);
+        CHECK(sp_n(t3) == 6u, "17. PD has %u pages (want 6)", sp_n(t3));
+        /* each wave sounds, and each is another one */
+        for (w = 0; w < 8u; w++) {
+            PDSETUP();
+            prj.snd[t3].p[P_SHAPE] = (int8_t)w; prj.snd[t3].p[P_DCW] = 9;
+            ev_push(EV_ON, t3, 48, 15, 0, 0);
+            meas(4);
+            m0 = meas(12);
+            seen[w] = m0.hf / (m0.pw + 1.0);
+            seenp[w] = m0.pw;
+            CHECK(m0.pk > 3000 && m0.pk < 32767, "17. PD wave %u: peak %d (want something that sounds, no clipping)", w, m0.pk);
+        }
+        for (w = 1; w < 8u; w++) {
+            uint32_t j;
+            for (j = 0; j < w; j++)
+                CHECK(seen[w] < seen[j] * 0.97 || seen[w] > seen[j] * 1.03 || seenp[w] < seenp[j] * 0.97 || seenp[w] > seenp[j] * 1.03, "17. PD waves %u and %u are the same (%f, %f)", j, w, seen[j], seen[w]);
+        }
+        /* the DCW bends a sine into the wave: more of the high end as it opens */
+        PDSETUP();
+        prj.snd[t3].p[P_SHAPE] = 0; prj.snd[t3].p[P_DCW] = 0;
+        ev_push(EV_ON, t3, 48, 15, 0, 0);
+        meas(4); m0 = meas(12);
+        PDSETUP();
+        prj.snd[t3].p[P_SHAPE] = 0; prj.snd[t3].p[P_DCW] = 15;
+        ev_push(EV_ON, t3, 48, 15, 0, 0);
+        meas(4); m1 = meas(12);
+        hfr0 = m0.hf / (m0.pw + 1.0); hfr1 = m1.hf / (m1.pw + 1.0);
+        CHECK(hfr1 > hfr0 * 3.0, "17. DCW 15 is not much brighter than 0 (%f against %f)", hfr1, hfr0);
+        /* ENV>DCW: it opens with the envelope; with a negative amount it closes with it */
+        for (k = 0; k < 2u; k++) {
+            PDSETUP();
+            prj.snd[t3].p[P_SHAPE] = 0; prj.snd[t3].p[P_DCW] = k ? 15 : 1; prj.snd[t3].p[P_EDCW] = (int8_t)(k ? -14 : 14);
+            prj.snd[t3].p[P_DEC] = 10; prj.snd[t3].p[P_SUS] = 2; prj.snd[t3].p[P_EDCA] = 0;   /* (the level holds, only the DCW follows the envelope) */
+            ev_push(EV_ON, t3, 48, 15, 0, 0);
+            m0 = meas(3);
+            for (n = 0; n < 150u; n++) block();
+            m1 = meas(6);
+            hfr0 = m0.hf / (m0.pw + 1.0); hfr1 = m1.hf / (m1.pw + 1.0);
+            if (k == 0u) CHECK(hfr0 > hfr1 * 1.5, "17. ENV>DCW +14: the start is not brighter than the end (%f, %f)", hfr0, hfr1);
+            else CHECK(hfr1 > hfr0 * 1.5, "17. ENV>DCW -14: the end is not brighter than the start (%f, %f)", hfr0, hfr1);
+        }
+        /* ENV>DCA: 15 follows the envelope; 0 holds the level while the note holds, and the release still ends it */
+        for (k = 0; k < 2u; k++) {
+            PDSETUP();
+            prj.snd[t3].p[P_DEC] = 9; prj.snd[t3].p[P_SUS] = 6; prj.snd[t3].p[P_EDCA] = (int8_t)(k ? 15 : 0);
+            ev_push(EV_ON, t3, 48, 15, 0, 0);
+            for (n = 0; n < 220u; n++) block();
+            m0 = meas(4);
+            if (k == 0u) m2 = m0;               /* (the held one) */
+            else CHECK(m2.pk > m0.pk * 3 / 2, "17. ENV>DCA 0 does not hold the level (%d against the envelope's %d)", m2.pk, m0.pk);
+            ev_push(EV_OFF, t3, 48, 0, 0, 0);
+            for (n = 0; n < 1500u && tk[t3].stage; n++) block();
+            for (n = 0; n < 4u; n++) block();
+            m1 = meas(2);
+            CHECK(m1.pk < 40, "17. ENV>DCA %u: the note does not end after its release (peak %d)", k ? 15u : 0u, m1.pk);
+        }
+        /* the LFO to the DCW: the brightness moves */
+        PDSETUP();
+        prj.snd[t3].p[P_SHAPE] = 0; prj.snd[t3].p[P_DCW] = 7;
+        prj.snd[t3].p[P_LFOD] = LFD_SHAPE; prj.snd[t3].p[P_LFOA] = 15; prj.snd[t3].p[P_LFOR] = 7; prj.snd[t3].p[P_LFOW] = 0;
+        ev_push(EV_ON, t3, 48, 15, 0, 0);
+        meas(4);
+        {
+            double lo = 1e9, hi = 0;
+            for (n = 0; n < 60u; n++) {
+                m0 = meas(2);
+                hfr0 = m0.hf / (m0.pw + 1.0);
+                if (hfr0 < lo) lo = hfr0;
+                if (hfr0 > hi) hi = hfr0;
+            }
+            CHECK(hi > lo * 1.8, "17. the LFO on the DCW: the brightness stays between %f and %f", lo, hi);
+        }
+        /* the second line adds to the first, and keeps the level in range */
+        PDSETUP();
+        prj.snd[t3].p[P_SHAPE] = 0; prj.snd[t3].p[P_DCW] = 12;
+        ev_push(EV_ON, t3, 48, 15, 0, 0);
+        meas(4); m0 = meas(12);
+        PDSETUP();
+        prj.snd[t3].p[P_SHAPE] = 0; prj.snd[t3].p[P_DCW] = 12; prj.snd[t3].p[P_WAVE2] = 2; prj.snd[t3].p[P_DETUNE] = 6;
+        ev_push(EV_ON, t3, 48, 15, 0, 0);
+        meas(4); m1 = meas(12);
+        CHECK(m1.pk < 32767 && (m1.hf / m1.pw > m0.hf / m0.pw * 1.1), "17. WAVE 2: the high end does not change (%f, %f) or clips (%d)", m0.hf / m0.pw, m1.hf / m1.pw, m1.pk);
+        /* the cell's SHAPE and the texts */
+        fx_text(t3, FX_SHAPE, 3, got); CHECK(!strncmp(got, "DBL", 3), "17. SHAPE 3 reads '%s' on PD", got);
+        CHECK(!strcmp(ENGINE_NAMES[1][E_PD], "PD"), "17. the engine's name");
+        #undef PDSETUP
+        printf("17. PD: eight waves, the DCW, ENV>DCW, ENV>DCA, the LFO, a second line: %s\n", fails ? "NO" : "ok");
     }
     /* the SLICE engine's first sound chops (the markers and the slice keys), the SAMPLER's plays the notes */
     prj_new();
