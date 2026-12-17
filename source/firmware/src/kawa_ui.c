@@ -1095,6 +1095,36 @@ static void chop_cards(uint32_t t)
 }
 /* the SAMPLE engine's SOUND and SOUND 2 (both modes): most knobs are the usual parameters, one is the sample edit's
  * SOUND: SOURCE, MODE, TUNE, REVERSE.   SOUND 2: PLAY, DRIVE, CRUSH, TONE */
+/* the sample engine's MODE knob: NOTES, then slices (SLICES ALL, or each hit lasting 1/4 of its slice up to 12 slices): where it stands, 0..12.
+ * Stored as before: MODE (0 slices, 1 notes) and LENGTH (0..10 the lengths, 11 ALL), so no project changes */
+static int32_t smode_pos(uint32_t t)
+{
+    const int8_t *p = prj.snd[t].p;
+    if (p[P_SMODE] != 0) return 0;
+    return p[P_LEN] >= 11 ? 1 : 2 + clampi(p[P_LEN], 0, 10);
+}
+static void smode_text(uint32_t t, char *s)
+{
+    int32_t pos = smode_pos(t);
+    s[0] = 0;
+    if (pos == 0) { str_cat(s, "NOTES"); return; }
+    str_cat(s, TR("TR ", "SL ", "CO "));
+    str_cat(s, L_DUR[(uint32_t)lang * 12u + (pos == 1 ? 11u : (uint32_t)(pos - 2))]);
+}
+static void smode_turn(uint32_t t, int32_t d)
+{
+    int8_t *p = prj.snd[t].p;
+    int32_t pos = smode_pos(t), np = clampi(pos + d, 0, 12);
+    if (np == pos) return;
+    undo_push_snd(t, 1);
+    if (np == 0) p[P_SMODE] = 1;
+    else {
+        p[P_SMODE] = 0;
+        p[P_LEN] = (int8_t)(np == 1 ? 11 : np - 2);
+    }
+    if ((pos == 0) != (np == 0)) brush_note[t] = lane_base(t);   /* (notes or slices: the brush note starts again) */
+    touched();
+}
 static void sli_cards(uint32_t t, uint32_t sp)
 {
     const sedit_t *se = &prj.sed[t];
@@ -1110,6 +1140,11 @@ static void sli_cards(uint32_t t, uint32_t sp)
             if (se->rev) str_cat(s, TR("OUI", "ON", "SI"));
             else str_cat(s, TR("NON", "OFF", "NO"));
             num = se->rev;
+        } else if (sp == SP_SON1 && i == 1u) {  /* MODE: NOTES, SLICE ALL, SLICE 1/4 .. 12 */
+            nm = "MODE";
+            smode_text(t, s);
+            num = smode_pos(t);
+            den = 12;
         } else if (sp == SP_SON2 && i == 0u) {
             static const char *const PLAY_TXT[3] = {"ON", "OFF", "AMIGA"};   /* INTERP: on = smooth, off = no interpolation (aliasing), AMIGA: and its low-pass */
             uint32_t pl = SND_PLAY(t) > 2u ? 0u : SND_PLAY(t);
@@ -2995,7 +3030,9 @@ static void knob(uint32_t i, int32_t d)
                 undo_push_snd(t, 1);
                 prj.snd[t].pad = (uint8_t)((prj.snd[t].pad & ~3u) | (uint32_t)clampi((int32_t)SND_PLAY(t) + d, 0, 2));
                 touched();
-            } else
+            } else if (sp == SP_SON1 && i == 1u)
+                smode_turn(t, d);
+            else
                 param_turn(t, sp == SP_SON1 ? i : 4u + i, d);
             break;
         }

@@ -867,6 +867,55 @@ int main(void)
         CHECK(!strcmp(got, "MIN"), "14. CHD 1 reads '%s' (want MIN)", got);
         printf("14. POLY and CHD: voices with their own envelopes, a chord, OFF releases all: %s\n", fails ? "NO" : "ok");
     }
+    /* 15. the MODE knob of a SAMPLE track: NOTES, SLICE ALL, then the length of a hit (1/4 .. 12 slices) */
+    {
+        static uint8_t big2[140000];
+        smpv_t *v;
+        uint32_t n, w, l;
+        static const uint32_t Q[11] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48};
+        for (n = 0; n < sizeof big2; n++) big2[n] = (uint8_t)(n * 7u);
+        usr_hdr[1].magic = USR_MAGIC; usr_hdr[1].len = sizeof big2; usr_hdr[1].rate = 22050; usr_hdr[1].name[0] = 'B'; usr_hdr[1].name[1] = 0;
+        usr_data[1] = big2;
+        fresh();
+        prj.snd[5].engine = E_SAMPLE;
+        prj.snd[5].p[P_SRC] = 1; prj.snd[5].p[P_SMODE] = 0; prj.snd[5].p[P_LEN] = 11; prj.snd[5].p[P_FIT] = 0; prj.snd[5].p[P_STUNE] = 0;
+        sed_reset(&prj.sed[5]);
+        sed_fix(&prj.sed[5]);
+        CHECK(smode_pos(5) == 1, "15. SLICES with LENGTH ALL stands at position %d (want 1: SLICE ALL)", smode_pos(5));
+        w = (uint32_t)sizeof big2 / 16u;
+        for (l = 0; l <= 11u; l++) {
+            uint32_t want, got;
+            prj.snd[5].p[P_LEN] = (int8_t)l;
+            ev_push(EV_ON, 5, 1, 12, 0, 0);       /* slice 1 */
+            block();
+            v = &smp[5][smp_next[5] ^ 1u];
+            got = (v->hi - v->lo) >> SMP_Q;
+            want = l == 11u ? w : (uint32_t)(((uint64_t)Q[l] * sizeof big2) / 64u);
+            if (want > sizeof big2) want = (uint32_t)sizeof big2;
+            CHECK(got + 4u >= want && got <= want + 4u, "15. LENGTH %u: a hit of %u frames (want %u)", l, got, want);
+            ev_push(EV_ALLOFF, 0, 0, 0, 0, 0);
+            block();
+        }
+        /* the knob walks NOTES, ALL, 1/4 ... 12 and stops at both ends */
+        prj.snd[5].p[P_SMODE] = 0; prj.snd[5].p[P_LEN] = 11;
+        smode_turn(5, -1);
+        CHECK(prj.snd[5].p[P_SMODE] == 1 && smode_pos(5) == 0, "15. one down from SLICE ALL is NOTES (mode %d)", prj.snd[5].p[P_SMODE]);
+        smode_turn(5, -5);
+        CHECK(smode_pos(5) == 0, "15. NOTES is the end of the knob");
+        smode_turn(5, 1);
+        CHECK(prj.snd[5].p[P_SMODE] == 0 && prj.snd[5].p[P_LEN] == 11 && smode_pos(5) == 1, "15. one up from NOTES: SLICE ALL (len %d)", prj.snd[5].p[P_LEN]);
+        smode_turn(5, 1);
+        CHECK(prj.snd[5].p[P_LEN] == 0 && smode_pos(5) == 2, "15. then 1/4 (len %d)", prj.snd[5].p[P_LEN]);
+        smode_text(5, got);
+        CHECK(strstr(got, "1/4") != NULL, "15. the card reads '%s'", got);
+        smode_turn(5, 30);
+        CHECK(prj.snd[5].p[P_LEN] == 10 && smode_pos(5) == 12, "15. the top: 12 slices (len %d)", prj.snd[5].p[P_LEN]);
+        smode_text(5, got);
+        CHECK(strstr(got, "12") != NULL, "15. the top reads '%s'", got);
+        usr_data[1] = 0;
+        usr_hdr[1].len = 0;
+        printf("15. the MODE knob: NOTES, SLICE ALL, 1/4 to 12 slices, each hit's length: %s\n", fails ? "NO" : "ok");
+    }
     /* the SLICE engine's first sound chops (the markers and the slice keys), the SAMPLER's plays the notes */
     prj_new();
     sound_preset(2, preset_first(E_SAMPLE));

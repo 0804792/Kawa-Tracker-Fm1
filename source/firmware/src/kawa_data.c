@@ -162,7 +162,8 @@ static const pdesc_t PDESC[E_N][NPARAM] = {
      * FIT (p[3]) and LENGTH (p[4]) are kept in the song and have no knob yet */
     {{PDN("SOURCE", "SOURCE", "FUENTE"), 0, (int8_t)(SRC_N - 1u), K_SRC, 0}, {PDN("MODE", "MODE", "MODO"), 0, 1, K_LIST, L_SMODE},
      {PDN("ACCORD", "TUNE", "AFINA"), -12, 12, K_SIGN, 0}, PD_NONE,
-     PD_NONE, {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
+     {PDN("DUREE", "LENGTH", "LARGO"), 0, 11, K_LIST, L_DUR},   /* (no knob of its own: the MODE knob's slices, SOUND page) */
+     {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0},
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
     /* DIGIDRUM: as the KIT engine (DRUMSYN), over the factory sounds: its one kit and the song's copies of it; DECAY shortens the sounds */
