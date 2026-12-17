@@ -435,8 +435,8 @@ static void fx_master(int32_t *L, int32_t *R, const int32_t *E, const int32_t *V
     }
     if (cpu_shed < 1u)                          /* (the load governor: kawa_seq.c) */
         reverb_chunk(V, L, R);
-    fx_insert(&mfx_l, prj.mfx[0], prj.mfx[1], prj.mfx[2], prj.mfx[3], L, CHUNK);
-    fx_insert(&mfx_r, prj.mfx[0], prj.mfx[1], prj.mfx[2], prj.mfx[3], R, CHUNK);
+    fx_insert(&mfx_l, prj.mfx[0], prj.mfx[1] * 8, prj.mfx[2], prj.mfx[3], L, CHUNK);
+    fx_insert(&mfx_r, prj.mfx[0], prj.mfx[1] * 8, prj.mfx[2], prj.mfx[3], R, CHUNK);
     limiter(L, R);
     for (i = 0; i < CHUNK; i++) {
         L[i] = sat(L[i]);

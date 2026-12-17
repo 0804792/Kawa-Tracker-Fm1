@@ -108,6 +108,26 @@ static void seq_play_cell(uint32_t t, uint32_t note, uint32_t vol, const tricks_
     voice_on(t, note, vol, k, g_rowlen / 6u);
 }
 
+static void fxo_clear(void)                     /* every track's effect is the sound's own again */
+{
+    uint32_t t;
+    for (t = 0; t < NTRK; t++)
+        tk[t].fxo = 0;
+}
+static void fxo_cell(uint32_t t, const tricks_t *k)   /* EFFECT commands (FXT, FXA, FXB, FXM): the track's effect, from this row on */
+{
+    int32_t v;
+    trk_t *x = &tk[t];
+    if (trick(k, FX_FXT, &v)) {
+        v = clampi(v, 0, 10);
+        if (v == 10) x->fxo = 0;                /* the sound's own, all four */
+        else { x->fxo |= 1u; x->fxo_t = (uint8_t)v; }
+    }
+    if (trick(k, FX_FXA, &v)) { x->fxo |= 2u; x->fxo_a = (uint8_t)clampi(v, 0, 120); }
+    if (trick(k, FX_FXB, &v)) { x->fxo |= 4u; x->fxo_b = (uint8_t)clampi(v, 0, 15); }
+    if (trick(k, FX_FXM, &v)) { x->fxo |= 8u; x->fxo_m = (uint8_t)clampi(v, 0, 15); }
+}
+
 static void seq_row_start(void)
 {
     const pat_t *pt = &prj.pat[s_pat];
@@ -135,6 +155,7 @@ static void seq_row_start(void)
             tk[t].vslide = (int8_t)v;           /* (an empty cell: the note playing slides) */
         if (trick(&k, FX_CUT, &v))
             st[t].cut = (uint8_t)(((uint32_t)clampi(v, 1, 23) * 256u) / 24u);
+        fxo_cell(t, &k);                        /* (on any row, with a note or without) */
         if (c->note == NOTE_NONE) {
             if (trick(&k, FX_ROLL, &v) && last_note[t]) {    /* a roll on an empty cell: the last note again */
                 st[t].note = last_note[t];
@@ -166,6 +187,7 @@ static uint32_t song_rep(uint32_t pos) { return prj.song[pos].rep ? prj.song[pos
 
 static void seq_start(void)
 {
+    fxo_clear();
     s_pat = sq_start_pat < NPAT ? sq_start_pat : 0u;
     s_pos = sq_start_pos;
     s_rep = 0;
@@ -401,6 +423,7 @@ static void app_audio(int32_t *out, uint32_t n)
         sq_req = 0;
         sq_play = 0;
         clk_stop = 1;
+        fxo_clear();
         voices_silence();
         s_again = 0;
     }

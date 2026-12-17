@@ -431,6 +431,7 @@ footer { color: var(--muted); font-size: 14px; max-width: var(--measure); }
         <figure class="screen"><img src="img/en/51-mix.png" alt="The mix" width="480" height="480"><figcaption>MIX (<kbd>ENV</kbd> twice): volume, pan, echo, reverb. After track 6, column M sets the master effect.</figcaption></figure>
       </div>
       <p><strong>An effect on one track or on everything?</strong> A sound's EFFECT page touches only that track. For the whole song, go to MIX and turn <strong>ALGORITHM</strong> past track 6: column M is the master, and its four knobs set its effect.</p>
+      <p><strong>A filter's cutoff</strong> (knob 2) moves in eighths of a step when you turn it slowly and in whole steps when you spin it, like the sample edit's knobs. To move it during the song, use the <strong>FXT</strong>, <strong>FXA</strong>, <strong>FXB</strong> and <strong>FXM</strong> commands in the cells (<a href="#cases">cell effects</a>).</p>
     </section>
 
     <section id="live">
@@ -523,6 +524,9 @@ footer { color: var(--muted); font-size: 14px; max-width: var(--measure); }
           <tr><td>OFS</td><td>Starts further into the sample or the slice (in sixteenths)</td></tr>
           <tr><td>HOP</td><td>After this row, the pattern goes on from row N: a loop inside the pattern, a shorter pattern, a jump to a fill (on any track)</td></tr>
           <tr><td>END</td><td>The pattern ends after this row: the song goes on to the next one</td></tr>
+          <tr><td>FXT</td><td>The track's effect from this row on (any row, with or without a note): OFF, a type (LPF, HPF, BPF, DST, CRU, DEC, RNG, TRM, WAH), or SND, which puts the sound's own effect back. It holds until another command, SND, or the song stops</td></tr>
+          <tr><td>FXA</td><td>The effect's A from this row on: a filter's cutoff, 0.0 to 15.0 in eighths of a step. The knob goes by eighths when turned slowly and by whole steps when turned fast. The envelope, velocity and LFO still move it</td></tr>
+          <tr><td>FXB, FXM</td><td>The effect's B (the resonance) and its mix, 0 to 15, from this row on</td></tr>
         </tbody>
       </table></div>
     </section>

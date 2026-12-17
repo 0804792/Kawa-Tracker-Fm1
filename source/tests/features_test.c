@@ -659,6 +659,104 @@ int main(void)
         }
         printf("12. DIGIDRUM: every key sounds, the kit sits as an acoustic one, hats choke, a copy keeps the mix: %s\n", fails ? "NO" : "ok");
     }
+    /* 13. the track's effect: a filter's cutoff in eighths (the fine knob), and the cell commands FXT, FXA, FXB, FXM */
+    {
+        double pw[8], lo, hi;
+        uint32_t c, b, i, st0;
+        CHECK(fxa_q3(7, FXT_LPF) == 56 && fxa_q3(0x47, FXT_LPF) == 60 && fxa_q3(0x47, FXT_DIST) == 56 && fxa_q3(15, FXT_LPF) == 120 && fxa_q3(0x7F, FXT_LPF) == 120,
+              "13. A in eighths: 7 -> %d, fine 4 -> %d, a distortion ignores the fine part (%d), 15 -> %d, 127 -> %d", fxa_q3(7, FXT_LPF), fxa_q3(0x47, FXT_LPF), fxa_q3(0x47, FXT_DIST), fxa_q3(15, FXT_LPF), fxa_q3(0x7F, FXT_LPF));
+        /* the cutoff opens a step at a time: a saw through a low-pass is louder the higher it is set (each eighth of the first step) */
+        for (c = 0; c < 8u; c++) {
+            static const int8_t A[8] = {0x00, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70};   /* 0 and 0..7 eighths */
+            fresh();
+            prj.snd[3].engine = E_WAVE; prj.snd[3].p[P_S0] = 1;   /* (a saw: the same harmonics every run) */
+            prj.snd[3].p[P_ATT] = 0; prj.snd[3].p[P_SUS] = 15; prj.snd[3].p[P_VOL] = 15; prj.snd[3].p[P_VERB] = 0;
+            prj.snd[3].p[P_FXT] = FXT_LPF; prj.snd[3].p[P_FXA] = A[c]; prj.snd[3].p[P_FXB] = 0; prj.snd[3].p[P_FXM] = 15;
+            ev_push(EV_ON, 3, 48, 15, 0, 0);
+            pw[c] = 0;
+            for (b = 0; b < 60u; b++) {
+                block();
+                if (b >= 20u) for (i = 0; i < BLK; i++) pw[c] += (double)out[2u * i] * out[2u * i] + (double)out[2u * i + 1u] * out[2u * i + 1u];
+            }
+        }
+        for (c = 1; c < 8u; c++)
+            CHECK(pw[c] >= pw[c - 1u] * 0.999, "13. cutoff 0 and %u eighths is not louder than %u (%g, %g)", c, c - 1u, pw[c], pw[c - 1u]);
+        CHECK(pw[7] > pw[0] * 1.02, "13. the eight fine steps make no difference (%g, %g)", pw[0], pw[7]);
+        /* the cell commands: FXT low-pass + FXA low, from row 0; FXT 10 puts the sound's own back; a stop clears them */
+        for (c = 0; c < 3u; c++) {
+            fresh();
+            prj.snd[3].engine = E_WAVE; prj.snd[3].p[P_S0] = 1;   /* (a saw: the same harmonics every run) */
+            prj.snd[3].p[P_ATT] = 0; prj.snd[3].p[P_SUS] = 15; prj.snd[3].p[P_VOL] = 15; prj.snd[3].p[P_VERB] = 0;
+            prj.snd[3].p[P_FXT] = FXT_OFF; prj.snd[3].p[P_FXA] = 15; prj.snd[3].p[P_FXB] = 0; prj.snd[3].p[P_FXM] = 15;
+            prj.pat[0].len = 16;
+            prj.pat[0].c[0][3].note = 48; prj.pat[0].c[0][3].vol = 15;
+            if (c == 1u) { prj.pat[0].c[0][3].fx = FX_FXT; prj.pat[0].c[0][3].fxv = FXT_LPF; prj.pat[0].c[0][3].fx2 = FX_FXA; prj.pat[0].c[0][3].fxv2 = 0; }
+            if (c == 2u) { prj.pat[0].c[0][3].fx = FX_FXT; prj.pat[0].c[0][3].fxv = FXT_LPF; prj.pat[0].c[0][3].fx2 = FX_FXA; prj.pat[0].c[0][3].fxv2 = 0;
+                           prj.pat[0].c[2][3].fx = FX_FXM; prj.pat[0].c[2][3].fxv = 0; }   /* (row 3: the mix to 0, the filter is out of the sound) */
+            start();
+            pw[c] = 0;
+            st0 = 0;
+            for (b = 0; b < 150u; b++) {
+                block();
+                if (b == 30u) st0 = tk[3].fxo;
+                if (b >= 100u) for (i = 0; i < BLK; i++) pw[c] += (double)out[2u * i] * out[2u * i] + (double)out[2u * i + 1u] * out[2u * i + 1u];
+            }
+            if (c == 1u) CHECK(st0 == 3u && tk[3].fxo_t == FXT_LPF && tk[3].fxo_a == 0, "13. FXT and FXA are set on the track (flags %u, type %u, A %u)", st0, tk[3].fxo_t, tk[3].fxo_a);
+            sq_req = 2;
+            block();
+            CHECK(tk[3].fxo == 0, "13. a stop leaves the track's effect set (flags %u)", tk[3].fxo);
+        }
+        lo = pw[1]; hi = pw[0];
+        CHECK(lo < hi * 0.5, "13. FXT low-pass + FXA 0: not darker than the plain sound (%g against %g)", lo, hi);
+        CHECK(pw[2] > lo * 1.5, "13. FXM 0 later in the pattern: the filter is still in the sound (%g against %g)", pw[2], lo);
+        fresh();
+        prj.snd[3].p[P_FXT] = FXT_DIST;
+        tk[3].fxo = 15; tk[3].fxo_t = FXT_LPF;
+        prj.pat[0].c[0][3].fx = FX_FXT; prj.pat[0].c[0][3].fxv = 10;
+        start();
+        block();
+        CHECK(tk[3].fxo == 0, "13. FXT 10 (the sound's own) leaves some of the cells' settings on the track (flags %u)", tk[3].fxo);
+        sq_req = 2;
+        block();
+        /* the knob: a slow click an eighth, a quick spin a whole step; the other effects 0..15; the cells' text */
+        fresh();
+        prj.snd[3].p[P_FXT] = FXT_LPF; prj.snd[3].p[P_FXA] = 0;
+        fm1_ms = 100000u; fxa_turn(3, 1);
+        CHECK(prj.snd[3].p[P_FXA] == 0x10, "13. one slow click: A %d (want 0x10, an eighth)", prj.snd[3].p[P_FXA]);
+        fm1_ms += 200u; fxa_turn(3, 1);
+        fm1_ms += 200u; fxa_turn(3, -2);
+        CHECK(prj.snd[3].p[P_FXA] == 0, "13. +1, +1, -2 slow clicks: A %d (want 0)", prj.snd[3].p[P_FXA]);
+        fm1_ms += 10u; fxa_turn(3, 1);
+        CHECK(prj.snd[3].p[P_FXA] == 1, "13. a quick spin: A %d (want a whole step, 1)", prj.snd[3].p[P_FXA]);
+        for (i = 0; i < 40u; i++) { fm1_ms += 10u; fxa_turn(3, 1); }
+        CHECK(prj.snd[3].p[P_FXA] == 15, "13. the knob stops at 15.0: A %d", prj.snd[3].p[P_FXA]);
+        prj.snd[3].p[P_FXT] = FXT_DIST; prj.snd[3].p[P_FXA] = 0x45;
+        fm1_ms += 200u; fxa_turn(3, 1);
+        CHECK(prj.snd[3].p[P_FXA] == 6, "13. another effect: A %d (want 6: whole steps, no fine part)", prj.snd[3].p[P_FXA]);
+        fx_text(3, FX_FXA, 60, got);
+        CHECK(!strcmp(got, "7.5"), "13. the cell's A 60 reads '%s' (want 7.5)", got);
+        fx_text(3, FX_FXA, 120, got);
+        CHECK(!strcmp(got, "15.0"), "13. the cell's A 120 reads '%s' (want 15.0)", got);
+        fx_text(3, FX_FXT, 10, got);
+        CHECK(!strcmp(got, "SND"), "13. FXT 10 reads '%s' (want SND)", got);
+        fx_text(3, FX_FXT, 0, got);
+        CHECK(!strcmp(got, "OFF"), "13. FXT 0 reads '%s' (want OFF)", got);
+        fx_text(3, FX_FXT, 1, got);
+        CHECK(!strcmp(got, "LPF"), "13. FXT 1 reads '%s' (want LPF)", got);
+        {
+            cell_t cc;
+            memset(&cc, 0, sizeof cc);
+            cc.note = 60; cc.vol = 12; cc.fx = FX_FXA; cc.fxv = 60;
+            fm1_ms += 200u; cell_turn(&cc, 0, 3, 3, 1, 0, 0, 0);
+            CHECK(cc.fxv == 61, "13. a slow click on the cell's A: %u (want 61)", cc.fxv);
+            fm1_ms += 10u; cell_turn(&cc, 0, 3, 3, 1, 0, 0, 0);
+            CHECK(cc.fxv == 69, "13. a quick one: %u (want 69)", cc.fxv);
+            cc.fxv = 119;
+            fm1_ms += 10u; cell_turn(&cc, 0, 3, 3, 1, 0, 0, 0);
+            CHECK(cc.fxv == 120, "13. the cell's A stops at 120: %u", cc.fxv);
+        }
+        printf("13. the cutoff in eighths and the FXT, FXA, FXB, FXM commands: %s\n", fails ? "NO" : "ok");
+    }
     /* the SLICE engine's first sound chops (the markers and the slice keys), the SAMPLER's plays the notes */
     prj_new();
     sound_preset(2, preset_first(E_SAMPLE));

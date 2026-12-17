@@ -92,19 +92,31 @@ typedef struct {
     int32_t lp, bp, hold, tone;
     uint32_t n, ph;
 } fxs_t;
-static void fx_insert(fxs_t *s, int32_t type, int32_t a, int32_t b, int32_t mix, int32_t *x, uint32_t n)
+/* A in eighths (0..120 = 0..15 x 8). A filter's cutoff keeps its fine steps in bits 4..6 of the stored byte (a project
+ * from before has 0..15 there: the same sound); every other effect uses the coarse step alone. */
+#define FXT_FILTER(t) ((t) == FXT_LPF || (t) == FXT_HPF || (t) == FXT_BPF)
+static int32_t fxa_q3(int32_t raw, int32_t type)
+{
+    int32_t c = raw & 15;
+    if (FXT_FILTER(type) && c < 15)
+        return c * 8 + ((raw >> 4) & 7);
+    return c * 8;
+}
+static void fx_insert(fxs_t *s, int32_t type, int32_t a8, int32_t b, int32_t mix, int32_t *x, uint32_t n)
 {
     uint32_t i, rinc = 0;
-    int32_t wet, f = 0, q = 0, m = clampi(mix, 0, 15) * 2185, bq;
+    int32_t wet, f = 0, q = 0, m = clampi(mix, 0, 15) * 2185, bq, a;
     if (type <= FXT_OFF || type >= FXT_N || !m)
         return;
-    a = clampi(a, 0, 15);
+    a8 = clampi(a8, 0, 120);
+    a = a8 >> 3;
     b = clampi(b, 0, 15);
     bq = b * 2185;                              /* b / 15, Q15 (no division per frame) */
     if (type == FXT_RING)
         rinc = pitch_inc((40 + a * 5) * 256);
-    if (type == FXT_LPF || type == FXT_HPF || type == FXT_BPF) {
-        f = SVF_F[30 + a * 6];
+    if (FXT_FILTER(type)) {
+        int32_t i8 = 240 + a8 * 6, i0 = i8 >> 3;   /* the table's index in eighths: 30 + a * 6, between two entries */
+        f = SVF_F[i0] + (((SVF_F[i0 + 1] - SVF_F[i0]) * (i8 & 7)) >> 3);
         q = 30000 - b * 1800;
     } else if (type == FXT_WAH) {
         s->ph += lfo_inc[clampi(4 + a / 4, 0, 10)];
@@ -168,6 +180,7 @@ typedef struct {
     int32_t volq;                               /* the note's volume, Q16 (VSL slides it) */
     int8_t vslide, npan;                        /* VSL: volume a row; PAN: this note's pan */
     uint8_t tb_run, tb_i, tb_note;              /* the table: running, its step, the note it started from */
+    uint8_t fxo, fxo_t, fxo_b, fxo_m, fxo_a;    /* the cells' EFFECT commands: set (bit 0 type, 1 A, 2 B, 3 MIX), then the values (A in eighths) */
     int8_t tb_tr, tb_vsl;                       /* its step's semitones, its volume slide */
     uint32_t tb_cnt;                            /* frames into its step */
     fxs_t fx;
@@ -791,9 +804,13 @@ static void track_chunk(uint32_t t, int32_t *out)
     trk_t *v = &tk[t];
     const int8_t *p = prj.snd[t].p;
     uint32_t e = prj.snd[t].engine, i, dest = (uint32_t)p[P_LFOD];
-    int32_t raw[CHUNK], pit, gain, tgt, da, amp, amp0, fxa = p[P_FXA];
+    int32_t raw[CHUNK], pit, gain, tgt, da, amp, amp0, fxt = p[P_FXT], fxa, fxb = p[P_FXB], fxm = p[P_FXM];
     kit_nx = 0;
     int32_t ton = TON_A[clampi(IS_KIT(e) ? p[P_KTON] : IS_SMP(e) ? p[P_STON] : p[P_TON], 0, 15)];
+    if (v->fxo & 1u) fxt = v->fxo_t;            /* a cell's EFFECT commands: this track's effect, until the song stops */
+    fxa = (v->fxo & 2u) ? v->fxo_a : fxa_q3(p[P_FXA], fxt);
+    if (v->fxo & 4u) fxb = v->fxo_b;
+    if (v->fxo & 8u) fxm = v->fxo_m;
     int active = v->stage != 0 || v->amp != 0;
     lfo_chunk(v, p);
     switch (v->stage) {                         /* ADSR, once a chunk */
@@ -839,9 +856,9 @@ static void track_chunk(uint32_t t, int32_t *out)
     if (dest == LFD_PITCH)
         pit += (v->lfo * p[P_LFOA] * 4) >> 15;
     if (dest == LFD_FILT)
-        fxa = clampi(fxa + ((v->lfo * 8) >> 15), 0, 15);
+        fxa = clampi(fxa + ((v->lfo * 64) >> 15), 0, 120);
     if (p[P_MENVA] || p[P_MVELA])               /* MODULATION: the envelope and the velocity open the effect */
-        fxa = clampi(fxa + ((v->env * p[P_MENVA]) >> 16) + ((v->vol * p[P_MVELA]) >> 4), 0, 15);
+        fxa = clampi(fxa + ((v->env * p[P_MENVA]) >> 13) + ((v->vol * p[P_MVELA]) >> 1), 0, 120);
     if (p[P_MENVP])                             /* ... and bend the pitch */
         pit += (v->env * p[P_MENVP]) >> 8;
     if (v->vslide || v->tb_vsl) {               /* VSL: the volume slides over the row (a table's: on) */
@@ -1005,5 +1022,5 @@ static void track_chunk(uint32_t t, int32_t *out)
         }
     }
     if (cpu_shed < 2u)                          /* (the load governor: kawa_seq.c) */
-        fx_insert(&v->fx, p[P_FXT], fxa, p[P_FXB], p[P_FXM], out, CHUNK);
+        fx_insert(&v->fx, fxt, fxa, fxb, fxm, out, CHUNK);
 }

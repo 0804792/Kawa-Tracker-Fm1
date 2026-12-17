@@ -133,7 +133,8 @@ static const char *const L_LFOW[] = {"SINUS", "TRIANGLE", "CARRE", "SCIE", "HASA
                {PDN("TENUE", "SUSTAIN", "SOSTEN"), 0, 15, K_NUM, 0}, {PDN("RELACHE", "RELEASE", "SUELTA"), 0, 15, K_MS, 0}
 #define PD_MIX {PDN("VOLUME", "VOLUME", "VOLUMEN"), 0, 15, K_NUM, 0}, {PDN("PANO", "PAN", "PANEO"), -7, 7, K_PAN, 0}, \
                {PDN("ECHO", "ECHO", "ECO"), 0, 15, K_NUM, 0}, {PDN("REVERB", "REVERB", "REVERB"), 0, 15, K_NUM, 0}
-#define PD_FX {PDN("EFFET", "EFFECT", "EFECTO"), 0, FXT_N - 1, K_LIST, L_FXT}, {PDN("A", "A", "A"), 0, 15, K_NUM, 0}, \
+/* (A: 0..15; a filter's cutoff keeps its fine steps in the bits above: fxa_q3 in kawa_snd.c) */
+#define PD_FX {PDN("EFFET", "EFFECT", "EFECTO"), 0, FXT_N - 1, K_LIST, L_FXT}, {PDN("A", "A", "A"), 0, 127, K_NUM, 0}, \
               {PDN("B", "B", "B"), 0, 15, K_NUM, 0}, {PDN("DOSAGE", "MIX", "MEZCLA"), 0, 15, K_NUM, 0}
 #define PD_LFO {PDN("CIBLE", "TARGET", "DESTINO"), 0, LFD_N - 1, K_LIST, L_LFOD}, {PDN("VITESSE", "RATE", "VELOC"), 0, 10, K_LIST, L_LFOR}, \
                {PDN("PROFOND", "DEPTH", "PROFUND"), 0, 15, K_NUM, 0}, {PDN("ONDE", "WAVE", "ONDA"), 0, 4, K_LIST, L_LFOW}
@@ -287,7 +288,7 @@ static void keys_init(void)
 
 /* ---- the cell tricks (FX column): a type and a value */
 enum { FX_NONE, FX_ARP, FX_GLIDE, FX_VIB, FX_ROLL, FX_BEND, FX_CHANCE, FX_DELAY, FX_CUT, FX_REV, FX_PITCH, FX_SHAPE,
-       FX_CRUSH, FX_VSL, FX_PAN, FX_OFS, FX_HOP, FX_END, FX_N };   /* (HOP and END: the sequencer's, format 5) */
+       FX_CRUSH, FX_VSL, FX_PAN, FX_OFS, FX_HOP, FX_END, FX_FXT, FX_FXA, FX_FXB, FX_FXM, FX_N };   /* (HOP and END: the sequencer's, format 5; the last four: the track's effect) */
 typedef struct {
     const char *tag[LANG_N];                    /* three letters */
     uint8_t icon;
@@ -312,6 +313,10 @@ static const fxdesc_t FXD[FX_N] = {
     {{"DEP", "OFS", "INI"}, ICO_RIGHT, 0, 15, 8},           /* SAMPLE: start further in (n / 16 of the slice; depart, inicio) */
     {{"SAU", "HOP", "SAL"}, ICO_LOOP, 0, 31, 0},            /* after this row, row n + 1 (saut, salto) */
     {{"FIN", "END", "FIN"}, ICO_STOP, 0, 0, 0},             /* the pattern ends after this row */
+    {{"EFF", "FXT", "EFE"}, ICO_WOB, 0, 10, 1},             /* the track's effect from this row: 0 off, 1..9 a type (EFFECT), 10 the sound's own again (all four) */
+    {{"EFA", "FXA", "EFA"}, ICO_LPF, 0, 120, 60},           /* its A (a filter's cutoff) in eighths, from this row */
+    {{"EFB", "FXB", "EFB"}, ICO_BPF, 0, 15, 4},             /* its B (the resonance) from this row */
+    {{"EFD", "FXM", "EFM"}, ICO_VOL, 0, 15, 15},            /* its mix (dosage) from this row */
 };
 /* the tricks of a table's steps (TABLE): each acts on the note playing when its step comes */
 enum { TB_NONE, TB_HIT, TB_CUT, TB_VIB, TB_BEND, TB_SHAPE, TB_CRUSH, TB_VSL, TB_PAN, TB_HOP, TB_N };

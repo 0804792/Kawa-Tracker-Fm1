@@ -161,6 +161,13 @@ static void note_text(uint32_t t, uint32_t note, char *s, int wide)
         fmt_u(s + 1, note / 12u ? note / 12u - 1u : 0u, 1);
     }
 }
+static void fmt_q3(char *s, int32_t q)          /* A in eighths as 0..15 and a tenth: 7.5 (the eighths come out as .0 .1 .2 .3 .5 .6 .7 .8) */
+{
+    s = fmt_u(s, (uint32_t)(q >> 3), 0);
+    *s++ = '.';
+    fmt_u(s, (uint32_t)(((q & 7) * 10) >> 3), 0);
+}
+static const char *const FXT_TAG[FXT_N + 1] = {"OFF", "LPF", "HPF", "BPF", "DST", "CRU", "DEC", "RNG", "TRM", "WAH", "SND"};
 static void fx_text(uint32_t t, uint32_t fx, uint32_t fxv, char *s)   /* a trick's value as the cell shows it */
 {
     int32_t v = (int8_t)fxv;
@@ -172,6 +179,8 @@ static void fx_text(uint32_t t, uint32_t fx, uint32_t fxv, char *s)   /* a trick
     case FX_BEND: case FX_PITCH: case FX_VSL: case FX_PAN: fmt_s(s, v); break;
     case FX_CHANCE: s = fmt_u(s, fxv * 10u, 0); str_cat(s, "%"); break;
     case FX_REV: str_cat(s, "<<"); break;
+    case FX_FXT: str_cat(s, FXT_TAG[fxv < FXT_N + 1u ? fxv : FXT_N]); break;
+    case FX_FXA: fmt_q3(s, (int32_t)(fxv < 120u ? fxv : 120u)); break;
     case FX_HOP: fmt_u(s, (fxv & 31u) + 1u, 0); break;     /* the row it goes to */
     case FX_SHAPE: {
         uint32_t e = ENG(t), n = e == E_PULSE ? 5u : e == E_WAVE ? 8u : e == E_NOISE ? 2u : 0u, i;
@@ -728,14 +737,14 @@ static void draw_wave(int32_t x0, int32_t y0, int32_t w, int32_t h, uint32_t e, 
 }
 
 static void draw_fx_curve(int32_t x0, int32_t y0, int32_t w, int32_t h, const int8_t *fp, uint16_t col)
-{                                               /* what the effect does: a filter's response, a curve */
-    int32_t type = fp[0], a = fp[1], b = fp[2], x, py = 0;
+{                                               /* what the effect does: a filter's response, a curve (A in eighths) */
+    int32_t type = fp[0], a8 = fp[1], a = a8 >> 3, b = fp[2], x, py = 0;
     for (x = 0; x < w; x++) {
-        int32_t v = 0, f = x * 15 / w, c = a;
+        int32_t v = 0, f8 = x * 120 / w, df = f8 - a8, bump = (df > -4 && df < 4) ? b * 30 : 0;
         switch (type) {
-        case FXT_LPF: v = f <= c ? 600 + (f == c ? b * 30 : 0) : 600 - (f - c) * 160; break;
-        case FXT_HPF: v = f >= c ? 600 + (f == c ? b * 30 : 0) : 600 - (c - f) * 160; break;
-        case FXT_BPF: case FXT_WAH: v = 900 - (f > c ? f - c : c - f) * (130 + b * 8); break;
+        case FXT_LPF: v = df <= 0 ? 600 + bump : 600 - df * 20; break;
+        case FXT_HPF: v = df >= 0 ? 600 + bump : 600 + df * 20; break;
+        case FXT_BPF: case FXT_WAH: v = 900 - (df < 0 ? -df : df) * (130 + b * 8) / 8; break;
         case FXT_DIST: { int32_t in = (x * 2000 / w) - 1000; v = sat(in * (1 + a * 2) * 16) / 33; v = 500 + v / 2; break; }
         case FXT_CRUSH: { int32_t st = 1 + a / 2; v = ((x * st / w) * 1000) / st; break; }
         case FXT_DECIM: { int32_t q = 2 + a; v = 500 + (sine((uint32_t)((x / q) * q) * (0xFFFFFFFFu / (uint32_t)w) * 2u) * 450 >> 15); break; }
@@ -1257,7 +1266,7 @@ static void draw_sound(void)
         } else if (sp == SP_OP) {
             draw_fm(12, 60, t, col, sp);
         } else if (sp == SP_FX) {
-            int8_t fp[3] = {p[P_FXT], p[P_FXA], p[P_FXB]};
+            int8_t fp[3] = {p[P_FXT], (int8_t)fxa_q3(p[P_FXA], p[P_FXT]), p[P_FXB]};
             int32_t m = p[P_FXM];
             g_icon(12, 64, FXT_ICON[clampi(p[P_FXT], 0, FXT_N - 1)], col, 2);
             g_text(34, 64, pd_value(&PDESC[e][P_FXT], p[P_FXT]), C_TXT, T_CROP | T_BOLD);
@@ -1361,13 +1370,14 @@ static void draw_sound(void)
     for (i = 0; i < 4u; i++) {                  /* the four knob cards, each in its knob's colour */
         uint32_t k = first + i;
         const pdesc_t *d = &PDESC[e][k];
-        int32_t x = 1 + (int32_t)i * 60, v = p[k];
-        if (!g_vis(144, 80)) { if (d->name[0]) { param_text(d, v, s, k == P_DEC || k == P_REL); hint(i, param_name(t, k), "", s); } else hint_none(i); continue; }
+        int32_t x = 1 + (int32_t)i * 60, v = p[k], num = v - d->lo, den = d->hi - d->lo;
+        if (k == P_FXA) { num = fxa_q3(v, p[P_FXT]); den = 120; }   /* (a filter's cutoff in eighths) */
+        if (!g_vis(144, 80)) { if (d->name[0]) { if (k == P_FXA) { s[0] = 0; fmt_q3(s, num); } else param_text(d, v, s, k == P_DEC || k == P_REL); hint(i, param_name(t, k), "", s); } else hint_none(i); continue; }
         g_rect(x - 1, 144, 60, 80, C_BG);
         if (!d->name[0]) { card(i, x, 146, 76, "", "", 0, 0); hint_none(i); continue; }
-        param_text(d, v, s, k == P_DEC || k == P_REL);
+        if (k == P_FXA) { s[0] = 0; fmt_q3(s, num); } else param_text(d, v, s, k == P_DEC || k == P_REL);
         s[8] = 0;
-        card(i, x, 146, 76, param_name(t, k), s, v - d->lo, d->hi - d->lo);
+        card(i, x, 146, 76, param_name(t, k), s, num, den);
         hint(i, param_name(t, k), "", s);
     }
 }
@@ -2630,6 +2640,13 @@ static void key_up(uint32_t k)
     ev_push(EV_OFF, key_trk[k], key_note[k], 0, 0, 0);
 }
 
+static uint32_t fxa_knob_ms;
+static int32_t fxa_step(void)                   /* the faster a knob turns the bigger the step: a slow click an eighth of a step, a quick spin a whole one */
+{
+    uint32_t dt = fm1_ms - fxa_knob_ms;
+    fxa_knob_ms = fm1_ms;
+    return dt < 30u ? 8 : dt < 80u ? 3 : 1;
+}
 static void cell_turn(cell_t *c, uint32_t pi, uint32_t t, uint32_t knob, int32_t d, int preview, int undo, int two)
 {                                               /* two: KNOB 3 and 4 on the second column (ARP held, TRACKS) */
     int32_t v;
@@ -2679,12 +2696,12 @@ static void cell_turn(cell_t *c, uint32_t pi, uint32_t t, uint32_t knob, int32_t
     case 3:
         if (two) {
             if (!c->fx2) break;
-            v = clampi((int8_t)c->fxv2 + d, FXD[c->fx2].lo, FXD[c->fx2].hi);
+            v = clampi((int8_t)c->fxv2 + d * (c->fx2 == FX_FXA ? fxa_step() : 1), FXD[c->fx2].lo, FXD[c->fx2].hi);
             c->fxv2 = (uint8_t)(int8_t)v;
             last_fx[1] = c->fx2; last_fxv[1] = c->fxv2;
         } else {
             if (!c->fx) break;
-            v = clampi((int8_t)c->fxv + d, FXD[c->fx].lo, FXD[c->fx].hi);
+            v = clampi((int8_t)c->fxv + d * (c->fx == FX_FXA ? fxa_step() : 1), FXD[c->fx].lo, FXD[c->fx].hi);
             c->fxv = (uint8_t)(int8_t)v;
             last_fx[0] = c->fx; last_fxv[0] = c->fxv;
         }
@@ -2725,6 +2742,21 @@ static void param_turn(uint32_t t, uint32_t k, int32_t d)
         prj.snd[t].p[P_SMODE] = (int8_t)(USR_MODE(nv) == 1u ? 0 : 1);
     if (k == P_SRC || k == P_SMODE) brush_note[t] = lane_base(t);
     if (k == P_FMPAT && ENG(t) == E_FM) { fm_patch_load(t); sound_build(t); }
+    touched();
+}
+
+static void fxa_turn(uint32_t t, int32_t d)     /* EFFECT, A: a filter's cutoff in eighths of a step, the faster the knob the bigger the step; the others 0..15 */
+{
+    int8_t *a = &prj.snd[t].p[P_FXA];
+    int32_t ty = prj.snd[t].p[P_FXT], raw = *a, nv;
+    if (FXT_FILTER(ty)) {
+        int32_t q = clampi(fxa_q3(raw, ty) + d * fxa_step(), 0, 120);
+        nv = q >> 3 | (q & 7) << 4;
+    } else
+        nv = clampi((raw & 15) + d, 0, 15);
+    if (nv == raw) return;
+    undo_push_snd(t, 1);
+    *a = (int8_t)nv;
     touched();
 }
 
@@ -2938,7 +2970,9 @@ static void knob(uint32_t i, int32_t d)
             op_set(fm_op, k, op_get(fm_op, k) + d);
             sound_build(t);
             touched();
-        } else
+        } else if (sp == SP_FX && i == 1u)
+            fxa_turn(t, d);
+        else
             param_turn(t, SP_FIRST[sp] + i, d);
         break;
     }
