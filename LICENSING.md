@@ -25,9 +25,11 @@ builds `kawa.c` under KAWA's package identity (`FM-1_95N`).
 
 ## Sounds
 
-Every sound of KAWA is synthesised. The breaks are made by `source/tools/gen_breaks.py` from sines, noise and
-filters, and played in classic break rhythms; no recording is used. The eight drum kits, the waves and the
-noise are generated live by the firmware. The sounds you put in the four user slots are yours.
+The factory sounds are in `source/presets/` (34 of them, listed in `presets.txt`). Thirty-two are rendered from the
+GeneralUser GS soundfont by S. Christian Collins (see Third-party material below), some of them through filters
+(`source/tools/make_instruments/`). Two, WORM and 808 BD, are samples made by the owner of this fork. The first,
+synthesised starter set (public domain) is kept in `source/presets/starter/`. The eight DRUMSYN kits, the waves and
+the noise are generated live by the firmware. The sounds you put in the sixteen user slots (MY 1 to MY 16) are yours.
 
 ## Third-party material
 
@@ -36,6 +38,7 @@ noise are generated live by the firmware. The sounds you put in the four user sl
 | Terminus font 8x16 (ter-u16n), rendered into `source/firmware/gen/felucca_font.h`: the screen font BASE | SIL OFL 1.1 | `source/assets/fonts/Terminus-LICENSE.txt` |
 | The screen fonts DOUCE, CLAIRE and 8-BIT (OPTIONS, KNOB 4), rendered into `source/firmware/gen/kawa_fonts.h` by `source/tools/gen_fonts.py`: derived from IBM Plex Mono SemiBold (Copyright © 2017 IBM Corp., Reserved Font Name "Plex"), Atkinson Hyperlegible Mono (Copyright 2020-2024 The Atkinson Hyperlegible Mono Project Authors) and Press Start 2P (Copyright 2012 The Press Start 2P Project Authors, Reserved Font Name "Press Start 2P"). As Modified Versions under the OFL, they do not carry the Reserved Font Names | SIL OFL 1.1 | `source/assets/fonts/` (the fonts and their licences) |
 | msfa by Google Inc. and Pascal Gauthier, from Dexed (<https://github.com/asb2m10/dexed>), in Felucca's integer C port (Leo Kuroshita, Hügelton Instruments): the FM track's synthesis. Only msfa is used. Eight of the twelve FM factory sounds (`source/tools/gen_fm_patches.py`) are Felucca's (GPL-3.0); the other four are KAWA's | Apache-2.0 | `source/firmware/src/fm6_core.c`, `source/LICENSES/Apache-2.0-msfa.txt` |
+| GeneralUser GS 2.0.3 by S. Christian Collins (<https://github.com/mrbumpy409/GeneralUser-GS>): the factory drum and instrument sounds are rendered from its samples, converted by `source/tools/gen_presets.py` | GeneralUser GS License v2.0 (<https://github.com/mrbumpy409/GeneralUser-GS/blob/main/documentation/LICENSE.txt>) | `source/presets/` |
 | JieLi AC79 SDK: `uboot.boot`, `cfg_tool.bin`, `eq_cfg_hw.bin` are read from your SDK checkout at build time and placed in the package; no SDK files are in this tree | Apache-2.0 | <https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK> |
 | Fonts of the emulator page (Silkscreen, Atkinson Hyperlegible, IBM Plex Mono), loaded from Google Fonts | SIL OFL 1.1 | not in this tree |
 
