@@ -462,7 +462,7 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
     const sedit_t *se = &prj.sed[t];
     smpv_t *v = &smp[t][smp_next[t]], *o = &smp[t][smp_next[t] ^ 1u];
     const uint8_t *d;
-    uint32_t len, rate, s0, s1, a, b, ratio, fit = 0, q = DUR_Q[clampi(p[P_LEN], 0, 11)], rev;
+    uint32_t len, rate, s0, s1, a, b, ratio, fit = 0, q = DUR_Q[clampi(p[P_LEN], 0, 12)], rev;
     int32_t sv, semis = p[P_STUNE] + ((lv_mask >> t & 1u) ? lv_transpose : 0) + (trick(k, FX_PITCH, &sv) ? sv : 0) + smp_extra;
     smp_extra = 0;
     if (!smp_source((uint32_t)clampi(p[P_SRC], 0, SRC_N - 1), &d, &len, &rate))
@@ -488,7 +488,7 @@ static void smp_on(uint32_t t, uint32_t note, const tricks_t *k)
         if (s0 < a) s0 = a;
         e = se->manual ? (sl + 1u < sn ? sed_at(se->sl[sl + 1u], len) : b) : a + ((sl + 1u) * (b - a)) / sn;   /* the slice's own end */
         if (e > b || e < s0) e = b;
-        s1 = q ? s0 + (q * w) / (4u * sn) : e;   /* LENGTH: quarters of a slice; ALL (the setting nobody can change now): the slice itself, forwards or back */
+        s1 = p[P_LEN] >= 12 ? b : q ? s0 + (q * w) / (4u * sn) : e;   /* LENGTH: quarters of a slice; ALL: the slice itself; END: on to the end of the sample edit */
         if (p[P_FIT] > 0 && p[P_FIT] < 5)       /* FIT: the edit (START to END) lasts 1 beat, 1, 2 or 4 bars: the speed follows the tempo */
             fit = g_rowlen * 4u * FIT_BEATS[p[P_FIT]];
     } else {                                    /* notes: from the start, C4 = as recorded */

@@ -89,10 +89,10 @@ static const char *const L_WAVE[] = {"TRI", "SCIE", "SINUS", "DOUX", "GB", "ORGU
                                      "TRI", "SAW", "SINE", "SOFT", "GB", "ORGAN", "VOICE", "FM",
                                      "TRI", "SIERRA", "SENO", "SUAVE", "GB", "ORGANO", "VOZ", "FM"};
 static const char *const L_NOISE[] = {"LONG", "METAL", "LONG", "METAL", "LARGO", "METAL"};
-static const char *const L_DUR[] = {"1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "TOUT",
-                                    "1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "ALL",
-                                    "1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "TODO"};
-static const uint8_t DUR_Q[12] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 0};   /* quarter slices, 0 = to the end */
+static const char *const L_DUR[] = {"1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "TOUT", "FIN",
+                                    "1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "ALL", "END",
+                                    "1/4", "1/2", "3/4", "1", "1.5", "2", "3", "4", "6", "8", "12", "TODO", "FIN"};
+static const uint8_t DUR_Q[13] = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 0, 0};   /* quarter slices; 11 = ALL (the slice itself), 12 = END (to the end of the sample edit) */
 static const char *const L_ONOFF[] = {"NON", "OUI", "NO", "YES", "NO", "SI"};
 static const char *const L_SMODE[] = {"TRANCHE", "NOTES", "SLICES", "NOTES", "CORTES", "NOTAS"};
 static const char *const L_ALG[] = {"SON", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
@@ -162,7 +162,7 @@ static const pdesc_t PDESC[E_N][NPARAM] = {
      * FIT (p[3]) and LENGTH (p[4]) are kept in the song and have no knob yet */
     {{PDN("SOURCE", "SOURCE", "FUENTE"), 0, (int8_t)(SRC_N - 1u), K_SRC, 0}, {PDN("MODE", "MODE", "MODO"), 0, 1, K_LIST, L_SMODE},
      {PDN("ACCORD", "TUNE", "AFINA"), -12, 12, K_SIGN, 0}, PD_NONE,
-     {PDN("DUREE", "LENGTH", "LARGO"), 0, 11, K_LIST, L_DUR},   /* (no knob of its own: the MODE knob's slices, SOUND page) */
+     {PDN("DUREE", "LENGTH", "LARGO"), 0, 12, K_LIST, L_DUR},   /* (no knob of its own: the MODE knob's slices, SOUND page) */
      {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0},
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},

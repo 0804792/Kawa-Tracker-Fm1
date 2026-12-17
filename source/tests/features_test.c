@@ -906,19 +906,26 @@ int main(void)
         sed_fix(&prj.sed[5]);
         CHECK(smode_pos(5) == 1, "15. SLICES with LENGTH ALL stands at position %d (want 1: SLICE ALL)", smode_pos(5));
         w = (uint32_t)sizeof big2 / 16u;
-        for (l = 0; l <= 11u; l++) {
+        for (l = 0; l <= 12u; l++) {
             uint32_t want, got;
             prj.snd[5].p[P_LEN] = (int8_t)l;
             ev_push(EV_ON, 5, 1, 12, 0, 0);       /* slice 1 */
             block();
             v = &smp[5][smp_next[5] ^ 1u];
             got = (v->hi - v->lo) >> SMP_Q;
-            want = l == 11u ? w : (uint32_t)(((uint64_t)Q[l] * sizeof big2) / 64u);
+            want = l == 12u ? (uint32_t)sizeof big2 - 2u - (v->lo >> SMP_Q) : l == 11u ? w : (uint32_t)(((uint64_t)Q[l] * sizeof big2) / 64u);   /* END: from the hit's start to the end of the sample */
             if (want > sizeof big2) want = (uint32_t)sizeof big2;
             CHECK(got + 4u >= want && got <= want + 4u, "15. LENGTH %u: a hit of %u frames (want %u)", l, got, want);
             ev_push(EV_ALLOFF, 0, 0, 0, 0, 0);
             block();
         }
+        prj.snd[5].p[P_LEN] = 12;               /* END from a later slice: the hit starts there and runs to the end of the sample */
+        ev_push(EV_ON, 5, 4, 12, 0, 0);
+        block();
+        v = &smp[5][smp_next[5] ^ 1u];
+        CHECK((v->lo >> SMP_Q) > 0u && (v->hi >> SMP_Q) + 2u >= (uint32_t)sizeof big2, "15. END from a later slice: %u to %u of %u", v->lo >> SMP_Q, v->hi >> SMP_Q, (uint32_t)sizeof big2);
+        ev_push(EV_ALLOFF, 0, 0, 0, 0, 0);
+        block();
         /* the knob walks NOTES, ALL, 1/4 ... 12 and stops at both ends */
         prj.snd[5].p[P_SMODE] = 0; prj.snd[5].p[P_LEN] = 11;
         smode_turn(5, -1);
@@ -931,10 +938,14 @@ int main(void)
         CHECK(prj.snd[5].p[P_LEN] == 0 && smode_pos(5) == 2, "15. then 1/4 (len %d)", prj.snd[5].p[P_LEN]);
         smode_text(5, got);
         CHECK(strstr(got, "1/4") != NULL, "15. the card reads '%s'", got);
-        smode_turn(5, 30);
-        CHECK(prj.snd[5].p[P_LEN] == 10 && smode_pos(5) == 12, "15. the top: 12 slices (len %d)", prj.snd[5].p[P_LEN]);
+        smode_turn(5, 10);
+        CHECK(prj.snd[5].p[P_LEN] == 10 && smode_pos(5) == 12, "15. 12 slices (len %d)", prj.snd[5].p[P_LEN]);
         smode_text(5, got);
-        CHECK(strstr(got, "12") != NULL, "15. the top reads '%s'", got);
+        CHECK(strstr(got, "12") != NULL, "15. 12 reads '%s'", got);
+        smode_turn(5, 30);
+        CHECK(prj.snd[5].p[P_LEN] == 12 && smode_pos(5) == 13, "15. the top: END (len %d)", prj.snd[5].p[P_LEN]);
+        smode_text(5, got);
+        CHECK(strstr(got, "END") != NULL, "15. END reads '%s'", got);
         usr_data[1] = 0;
         usr_hdr[1].len = 0;
         printf("15. the MODE knob: NOTES, SLICE ALL, 1/4 to 12 slices, each hit's length: %s\n", fails ? "NO" : "ok");
