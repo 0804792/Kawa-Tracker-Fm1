@@ -60,7 +60,7 @@ typedef struct {
     uint8_t len, on, pad[2];                    /* len 1..16 */
 } groove_t;
 #define PRJ_MAGIC 0x4157414Bu                   /* "KAWA" */
-#define PRJ_VERSION 10u
+#define PRJ_VERSION 11u
 typedef struct {
     uint32_t magic, version;
     char name[16];
@@ -78,6 +78,7 @@ typedef struct {
     sedit_t sed[NTRK];
     groove_t grv;
     kitx_t ckit[NCK];                           /* (format 10) the song's own kits: copies of a factory kit with a mix a key */
+    kitx_t dkit[NCK];                           /* (format 11) the same for DIGIDRUM: copies of its kit */
     uint32_t crc;
 } project_t;
 
@@ -89,16 +90,22 @@ typedef struct {
 static project_t prj POOL;
 
 /* the KIT knob's kits: 0..NKIT-1 the factory's, then the song's copies (the factory kit a copy plays, its mix: kit_x) */
-static uint32_t kit_base(uint32_t k)
+static uint32_t kit_base(uint32_t e, uint32_t k)    /* e: the engine (KIT or DIGIDRUM, whose one factory kit is 0, its copies 1..NCK) */
 {
+    if (e == E_DIGI) return 0;
     if (k < NKIT) return k;
     if (k - NKIT >= NCK) return 0;
     return prj.ckit[k - NKIT].base < NKIT ? prj.ckit[k - NKIT].base : 0u;
 }
-static const kitx_t *kit_x(uint32_t k)          /* a made copy's mix, else 0 (a factory kit: every key as it is) */
+static const kitx_t *kit_x(uint32_t e, uint32_t k)   /* a made copy's mix, else 0 (a factory kit: every key as it is) */
 {
+    if (e == E_DIGI) return k >= 1u && k <= NCK && prj.dkit[k - 1u].used ? &prj.dkit[k - 1u] : 0;
     return k >= NKIT && k - NKIT < NCK && prj.ckit[k - NKIT].used ? &prj.ckit[k - NKIT] : 0;
 }
+
+static kitx_t *kit_slot(uint32_t e, uint32_t k) { return e == E_DIGI ? &prj.dkit[k - 1u] : &prj.ckit[k - NKIT]; }   /* (a copy's place) */
+static uint32_t kit_first(uint32_t e) { return e == E_DIGI ? 1u : NKIT; }      /* the KIT knob's first copy */
+static int32_t kit_hi(uint32_t e) { return e == E_DIGI ? (int32_t)NCK : (int32_t)NKL - 1; }   /* the last kit it reaches */
 
 /* 64 steps: a pattern can go on into the next one (its pad[0] is 1): both play as one, 32 + 32 steps (GRID, OCT-/OCT+).
  * The next pattern stays a pattern of its own: unlinked, it is the second half played alone */
@@ -114,7 +121,7 @@ enum { NM_NOTE, NM_DRUM, NM_SLICE };
 static uint32_t note_mode(uint32_t t)
 {
     uint32_t e = prj.snd[t].engine;
-    if (e == E_KIT) return NM_DRUM;
+    if (e == E_KIT || e == E_DIGI) return NM_DRUM;
     if (e == E_SAMPLE && prj.snd[t].p[P_SMODE] == 0) return NM_SLICE;
     return NM_NOTE;
 }

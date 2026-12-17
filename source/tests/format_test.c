@@ -227,6 +227,33 @@ int main(void)
               prj.ckit[3].lvl[5] == 3, "8: out of range, not made safe");
         printf("8. a format-9 project has no kits of its own; a copy comes back as it was: %s\n", fails ? "NO" : "ok");
     }
+    /* 9. a project of format 10 (DRUMSYN's copies, none of DIGIDRUM's): the copies are kept, DIGIDRUM has none; a DIGIDRUM copy comes back */
+    {
+        uint8_t *fl = host_flash[2];
+        uint32_t body = prj_body(10u), off, c = 0xFFFFFFFFu, h10 = 10u;
+        prj_new();
+        prj.ckit[3].used = 1; prj.ckit[3].base = 5; prj.ckit[3].tune[2] = 7;
+        prj.dkit[1].used = 1; prj.dkit[1].tune[2] = 9;       /* (junk where a format-10 slot has its CRC) */
+        CHECK(prj_save(2) == 0, "9: the save failed");
+        memcpy(fl + 4, &h10, 4);
+        for (off = 0; off < body; off += 256u) {
+            uint32_t n = body - off < 256u ? body - off : 256u;
+            c = crc_step(c, fl + off, n);
+        }
+        c = ~c;
+        memcpy(fl + body, &c, 4);
+        CHECK(slot_valid(2, 0) == 10, "9: not seen as format 10 (%d)", slot_valid(2, 0));
+        prj_new();
+        CHECK(prj_load(2) == 0, "9: refused");
+        CHECK(prj.version == PRJ_VERSION && prj.ckit[3].used && prj.ckit[3].base == 5 && prj.ckit[3].tune[2] == 7, "9: a DRUMSYN copy was lost");
+        CHECK(!prj.dkit[1].used && !prj.dkit[1].tune[2], "9: a format-10 project has no DIGIDRUM copies (%u)", prj.dkit[1].used);
+        prj.dkit[4].used = 1; prj.dkit[4].tune[6] = -9; prj.dkit[4].lvl[6] = -3; prj.dkit[4].pan[6] = -5; prj.dkit[4].echo[6] = 4; prj.dkit[4].verb[6] = 11;
+        prj.snd[4].engine = E_DIGI; prj.snd[4].p[P_KIT] = 5;
+        CHECK(prj_save(2) == 0 && (prj_new(), prj_load(2) == 0), "9: the round trip failed");
+        CHECK(prj.dkit[4].used && prj.dkit[4].tune[6] == -9 && prj.dkit[4].lvl[6] == -3 && prj.dkit[4].pan[6] == -5 && prj.dkit[4].echo[6] == 4 && prj.dkit[4].verb[6] == 11 &&
+              prj.snd[4].engine == E_DIGI && prj.snd[4].p[P_KIT] == 5, "9: the DIGIDRUM copy did not come back");
+        printf("9. a format-10 project has no DIGIDRUM copies; a DIGIDRUM copy comes back: %s\n", fails ? "NO" : "ok");
+    }
     printf("sizes: cell %u B, pattern %u B, project %u B of a %u B slot\n", (unsigned)sizeof(cell_t),
            (unsigned)sizeof(pat_t), (unsigned)sizeof(project_t), SLOT_SIZE);
     if (fails) { printf("format_test: %d failures\n", fails); return 1; }

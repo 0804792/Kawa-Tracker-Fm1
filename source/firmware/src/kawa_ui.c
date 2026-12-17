@@ -126,7 +126,8 @@ static uint32_t ENG(uint32_t t) { return prj.snd[t].engine; }
 static uint8_t kk_cur;                          /* the KEYS pages: the key being edited (0..15) */
 static const char *drum_code(uint32_t t, uint32_t d, int wide)   /* a drum of the track's kit, as the tracker shows it */
 {
-    uint32_t k = kit_base((uint32_t)clampi(prj.snd[t].p[P_KIT], 0, NKL - 1));
+    uint32_t e = ENG(t), k = kit_base(e, (uint32_t)clampi(prj.snd[t].p[P_KIT], 0, kit_hi(e)));
+    if (e == E_DIGI) return wide ? DIGI_KEY[d & 15u].c3 : DIGI_KEY[d & 15u].c2;
     return wide ? KIT_CODE3[k][d & 15u] : KIT_CODE2[k][d & 15u];
 }
 static int note_up(uint32_t t, uint32_t note)  /* a black key's drum or slice, an octave up */
@@ -750,11 +751,11 @@ static void draw_fx_curve(int32_t x0, int32_t y0, int32_t w, int32_t h, const in
 }
 
 /* the SOUND page's pages: the FM track has its operators too */
-static uint32_t sp_n(uint32_t t) { return ENG(t) == E_FM || ENG(t) == E_KIT ? 8u : IS_SMP(ENG(t)) ? 7u : 6u; }
+static uint32_t sp_n(uint32_t t) { return ENG(t) == E_FM || IS_KIT(ENG(t)) ? 8u : IS_SMP(ENG(t)) ? 7u : 6u; }
 static uint32_t sp_at(uint32_t t, uint32_t i)
 {
     if (ENG(t) == E_FM) return SP_LIST_FM[i % 8u];
-    if (ENG(t) == E_KIT) return SP_LIST_KIT[i % 8u];
+    if (IS_KIT(ENG(t))) return SP_LIST_KIT[i % 8u];
     if (ENG(t) == E_SAMPLE) return (note_mode(t) == NM_SLICE ? SP_LIST_SLI : SP_LIST_SMP)[i % 7u];
     return SP_LIST[i % 6u];
 }
@@ -1129,7 +1130,7 @@ static void sli_cards(uint32_t t, uint32_t sp)
  * KEYS: KEY, TUNE, LEVEL, PAN.   KEYS 2: KEY, ECHO, REVERB, RESET (a turn puts the key back as the drum is) */
 static void keys_cards(uint32_t t, uint32_t sp)
 {
-    const kitx_t *x = kit_x((uint32_t)clampi(prj.snd[t].p[P_KIT], 0, NKL - 1));
+    const kitx_t *x = kit_x(ENG(t), (uint32_t)clampi(prj.snd[t].p[P_KIT], 0, kit_hi(ENG(t))));
     uint32_t i, k = kk_cur & 15u;
     char s[24];
     for (i = 0; i < 4u; i++) {
@@ -1211,9 +1212,9 @@ static void draw_sound(void)
     if (g_vis(40, 102)) {
         g_rect(0, 40, 240, 104, C_BG);           /* (to the cards at 144: no row left unpainted) */
         if (sp == SP_SON1) {                    /* the engines: the factory sound's (PRESETS), or ARP + PRESETS (FM: one track only) */
-            static const char *const E3[LANG_N][E_N] = {{"CAR", "OND", "BRU", "FM", "KIT", "SMP"},
-                                                         {"PUL", "WAV", "NOI", "FM", "KIT", "SMP"},
-                                                         {"PUL", "OND", "RUI", "FM", "KIT", "SMP"}};
+            static const char *const E3[LANG_N][E_N] = {{"CAR", "OND", "BRU", "FM", "DSY", "SMP", "DIG"},
+                                                         {"PUL", "WAV", "NOI", "FM", "DSY", "SMP", "DIG"},
+                                                         {"PUL", "OND", "RUI", "FM", "DSY", "SMP", "DIG"}};
             for (i = 0; i < E_N; i++) {
                 int32_t x = 4 + (int32_t)i * 33;
                 int on = i == e, off = i == E_FM && !fm_free(t);
@@ -1233,13 +1234,13 @@ static void draw_sound(void)
                 g_text(w + 50, 41, "PRESETS", C_FAINT, T_CROP);
             }
             if (sp == SP_KEYS || sp == SP_KEYS2) {  /* the kit these keys are of: a copy, or a factory kit (a turn copies it) */
-                uint32_t kp = (uint32_t)clampi(p[P_KIT], 0, NKL - 1);
+                uint32_t kp = (uint32_t)clampi(p[P_KIT], 0, kit_hi(e));
                 char kn[32];
                 kn[0] = 0;
-                if (kit_x(kp)) {
-                    str_cat(kn, pd_value(&PDESC[E_KIT][P_KIT], p[P_KIT]));
+                if (kit_x(e, kp)) {
+                    str_cat(kn, pd_value(&PDESC[e][P_KIT], p[P_KIT]));
                     str_cat(kn, TR(" DE ", " OF ", " DE "));
-                    str_cat(kn, L_KITS[(uint32_t)lang * NKL + kit_base(kp)]);
+                    str_cat(kn, e == E_DIGI ? L_DKITS[(uint32_t)lang * (NCK + 1u)] : L_KITS[(uint32_t)lang * NKL + kit_base(e, kp)]);
                 } else
                     str_cat(kn, TR("TOURNE: UNE COPIE", "TURN: MAKES A COPY", "GIRA: HACE UNA COPIA"));
                 g_text(w + 10, 41, kn, C_FAINT, T_CROP);
@@ -1307,13 +1308,13 @@ static void draw_sound(void)
             g_text(150, 78, pd_value(&PDESC[e][P_SHAPE], p[P_SHAPE]), C_TXT, T_CROP | T_BOLD);
         } else if (e == E_FM)
             draw_fm(12, 60, t, col, sp);
-        else if (e == E_KIT) {
+        else if (IS_KIT(e)) {
             for (i = 0; i < 16u; i++) {
                 int32_t x = 8 + (int32_t)(i % 8u) * 28, y = 60 + (int32_t)(i / 8u) * 40;
                 int lit = 0;
                 for (uint32_t j = 0; j < NDV; j++)
                     lit |= drum[t][j].on && drum[t][j].drum == i && drum[t][j].t < 4000u;
-                const kitx_t *kx = kit_x((uint32_t)clampi(p[P_KIT], 0, NKL - 1));
+                const kitx_t *kx = kit_x(e, (uint32_t)clampi(p[P_KIT], 0, kit_hi(e)));
                 if ((sp == SP_KEYS || sp == SP_KEYS2) && i == kk_cur)
                     g_rrect(x - 2, y - 2, 30, 40, C_WHITE);
                 g_rrect(x, y, 26, 36, lit ? col : g_mix(C_BG2, col, 50));
@@ -1389,7 +1390,7 @@ static void draw_envpage(void)
         trk_name(t, s);
         g_text(16, 22, s, C_INK, T_CROP | T_BOLD);
         if (ENG(t) == E_FM) g_text(92, 22, TR("+ OPERATEURS", "+ OPERATORS", "+ OPERADORES"), C_MID, T_CROP);
-        else if (ENG(t) == E_KIT || note_mode(t) == NM_SLICE) g_text(92, 22, TR("COUPE LES COUPS", "SHAPES THE HITS", "CORTA GOLPES"), C_MID, T_CROP);
+        else if (IS_KIT(ENG(t)) || note_mode(t) == NM_SLICE) g_text(92, 22, TR("COUPE LES COUPS", "SHAPES THE HITS", "CORTA GOLPES"), C_MID, T_CROP);
     }
     if (g_vis(40, 124)) {
         int32_t py = by;
@@ -2566,7 +2567,7 @@ static void key_down(uint32_t k)
         prj.root = (uint8_t)((KEY0 + k) % 12u);
         touched();
     }
-    if (page == PG_SOUND && ENG(t) == E_KIT && (sp_at(t, snd_page) == SP_KEYS || sp_at(t, snd_page) == SP_KEYS2) && note && note != NOTE_OFF &&
+    if (page == PG_SOUND && IS_KIT(ENG(t)) && (sp_at(t, snd_page) == SP_KEYS || sp_at(t, snd_page) == SP_KEYS2) && note && note != NOTE_OFF &&
         cell_idx(note) < 16u)
         kk_cur = (uint8_t)cell_idx(note);       /* KEYS: the key played is the one the knobs edit */
     if (page == PG_SOUND && sp_at(t, snd_page) == SP_CHOP && note_mode(t) == NM_SLICE && note && note != NOTE_OFF) {
@@ -2698,11 +2699,11 @@ static void cell_turn(cell_t *c, uint32_t pi, uint32_t t, uint32_t knob, int32_t
 }
 
 /* a copy of a kit: the song's own (n: 0..NCK-1), made from kit `from` of the KIT knob (a copy: with its keys' mix) */
-static void kit_make(uint32_t n, uint32_t from)
+static void kit_make(uint32_t e, uint32_t n, uint32_t from)
 {
-    kitx_t *c = &prj.ckit[n];
-    const kitx_t *src = kit_x(from);
-    uint32_t base = kit_base(from);
+    kitx_t *c = kit_slot(e, kit_first(e) + n);
+    const kitx_t *src = kit_x(e, from);
+    uint32_t base = kit_base(e, from);
     if (src) *c = *src;
     else memset(c, 0, sizeof *c);
     c->base = (uint8_t)base;
@@ -2716,8 +2717,8 @@ static void param_turn(uint32_t t, uint32_t k, int32_t d)
     nv = clampi(prj.snd[t].p[k] + d, pd->lo, pd->hi);
     if (nv == prj.snd[t].p[k]) return;
     undo_push_snd(t, 1);
-    if (k == P_KIT && ENG(t) == E_KIT && nv >= (int32_t)NKIT && !kit_x((uint32_t)nv))   /* a copy not made yet: a copy of the kit it came from */
-        kit_make((uint32_t)nv - NKIT, (uint32_t)prj.snd[t].p[k]);
+    if (k == P_KIT && IS_KIT(ENG(t)) && nv >= (int32_t)kit_first(ENG(t)) && !kit_x(ENG(t), (uint32_t)nv))   /* a copy not made yet: a copy of the kit it came from */
+        kit_make(ENG(t), (uint32_t)nv - kit_first(ENG(t)), (uint32_t)prj.snd[t].p[k]);
     prj.snd[t].p[k] = (int8_t)nv;
     if (k <= P_S7) sound_build(t);
     if (k == P_SRC && ENG(t) == E_SAMPLE && nv < (int32_t)NUSR && usr_data[nv] && USR_MODE(nv))   /* a sound sent for chopping or for notes: the track's MODE follows */
@@ -2792,14 +2793,14 @@ static uint32_t smp_knob_ms[4], smp_aud_ms;
 static uint8_t smp_aud, smp_aud_t, smp_aud_note = 60;   /* (what plays once the knob has stopped: the sample editor's C4, a KEYS key's drum) */
 static kitx_t *kit_edit(uint32_t t)             /* the kit to edit the keys of: a copy; a factory kit is copied first (the first free one) */
 {
-    uint32_t kp = (uint32_t)clampi(prj.snd[t].p[P_KIT], 0, NKL - 1), n;
-    if (kit_x(kp)) return &prj.ckit[kp - NKIT];
+    uint32_t e = ENG(t), kp = (uint32_t)clampi(prj.snd[t].p[P_KIT], 0, kit_hi(e)), n;
+    if (kit_x(e, kp)) return kit_slot(e, kp);
     for (n = 0; n < NCK; n++)
-        if (!prj.ckit[n].used) break;
+        if (!kit_slot(e, kit_first(e) + n)->used) break;
     if (n == NCK) return 0;
-    kit_make(n, kp);
-    prj.snd[t].p[P_KIT] = (int8_t)(NKIT + n);
-    return &prj.ckit[n];
+    kit_make(e, n, kp);
+    prj.snd[t].p[P_KIT] = (int8_t)(kit_first(e) + n);
+    return kit_slot(e, kit_first(e) + n);
 }
 static void keys_turn(uint32_t t, uint32_t sp, uint32_t i, int32_t d)   /* K1 the key; then the key's mix (KEYS 2: K4 puts it back) */
 {

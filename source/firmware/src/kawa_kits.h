@@ -352,3 +352,18 @@ static const drumdef_t KITS[NKIT][NDRUM] = {
 #undef K0
 #undef M0
 #undef MTL
+
+/* DIGIDRUM: a kit of the factory sounds (the SAMPLE engine's), laid out and played as a KIT track: 16 keys, each a factory sound (found by
+ * its name, so a change of the set does not move it) with its own tune and pan, as an acoustic kit sits in the room (the drummer's
+ * view: hats left, the floor tom and the ride right). Hats choke each other. The KIT knob: 0 this kit, 1..NCK the song's copies
+ * (format 11; each key's mix as for a copied drum kit) */
+typedef struct { const char *name; int8_t tune, pan; uint8_t flags; const char c3[4], c2[3]; } digikey_t;
+static const digikey_t DIGI_KEY[NDRUM] = {
+    {"BD 1", 0, 0, 0, "KIK", "KI"},      {"808 BD", 0, 0, 0, "808", "80"},    {"SNARE 1", 0, -1, 0, "SNR", "SN"},   {"CLAP", 0, 1, 0, "CLP", "CP"},
+    {"HAT C", 0, -4, DR_HAT, "CHH", "HH"}, {"HAT O", 0, -4, DR_HAT, "OHH", "OH"}, {"TOM", -7, 3, 0, "LTM", "LT"},      {"TOM", 5, -3, 0, "HTM", "HT"},
+    {"CRASH", 0, -5, 0, "CRS", "CR"},    {"RIDE", 0, 5, 0, "RID", "RD"},      {"COWBELL", 0, 2, 0, "BEL", "BL"},    {"TOM", -1, -1, 0, "MTM", "MT"},
+    {"TAMB", 0, 2, 0, "TAM", "TB"},      {"RIM", 0, 0, 0, "RIM", "RM"},       {"SNARE 2", 0, -1, 0, "SN2", "S2"},   {"BD 1", -7, 0, 0, "SUB", "SB"}};
+static const char *const L_DKITS[(NCK + 1u) * 3u] = {
+    "DIGIDRM", "PERSO 1", "PERSO 2", "PERSO 3", "PERSO 4", "PERSO 5", "PERSO 6", "PERSO 7", "PERSO 8",
+    "DIGIDRM", "USER 1", "USER 2", "USER 3", "USER 4", "USER 5", "USER 6", "USER 7", "USER 8",
+    "DIGIDRM", "PROPIO1", "PROPIO2", "PROPIO3", "PROPIO4", "PROPIO5", "PROPIO6", "PROPIO7", "PROPIO8"};

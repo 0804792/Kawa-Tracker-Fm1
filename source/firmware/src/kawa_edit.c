@@ -219,7 +219,7 @@ static uint32_t lane_base(uint32_t t)
     case E_WAVE: return 45u;                    /* A2: the bass */
     case E_NOISE: return 96u;
     case E_FM: return 64u;
-    case E_KIT: case E_SAMPLE: return note_mode(t) == NM_NOTE ? 60u : 1u;
+    case E_KIT: case E_DIGI: case E_SAMPLE: return note_mode(t) == NM_NOTE ? 60u : 1u;
     default: return 69u;
     }
 }
@@ -694,7 +694,7 @@ static void mg_beat(pat_t *p, uint32_t t, uint32_t inten)
     uint32_t r, len = p->len, e = prj.snd[t].engine;
     for (r = 0; r < len; r++)
         p->c[r][t].note = p->c[r][t].fx = p->c[r][t].fxv = p->c[r][t].fx2 = p->c[r][t].fxv2 = 0;
-    if (e == E_KIT) {                           /* low: four on the floor; mid: broken; high: gabber */
+    if (IS_KIT(e)) {                            /* low: four on the floor; mid: broken; high: gabber */
         uint32_t kick = inten > 10u ? 2u : 1u;
         for (r = 0; r < len; r++) {
             cell_t *c = &p->c[r][t];
@@ -834,7 +834,7 @@ static void mg_rolls(pat_t *p, uint32_t t, uint32_t inten)
         if (rnd(16) > inten && r != len - 1u)
             continue;
         if (!c->note)
-            c->note = (uint8_t)(prj.snd[t].engine == E_KIT ? 3u : note_mode(t) == NM_SLICE ? 13u : brush_note[t]), c->vol = 12;
+            c->note = (uint8_t)(IS_KIT(prj.snd[t].engine) ? 3u : note_mode(t) == NM_SLICE ? 13u : brush_note[t]), c->vol = 12;
         c->fx = FX_ROLL;
         c->fxv = (uint8_t)(r == len - 1u ? 3u + rnd(4) : rnd(3));
     }
@@ -982,6 +982,8 @@ static uint32_t prj_body(uint32_t ver)          /* the bytes the CRC covers (the
     uint32_t pat_at = (uint32_t)((uint8_t *)&prj.pat - (uint8_t *)&prj);
     if (ver < 10u && ver != 4u)                 /* (formats 5 to 9: the song's own kits are not in them) */
         return (uint32_t)((uint8_t *)&prj.ckit - (uint8_t *)&prj);
+    if (ver == 10u)                             /* (format 10: the DRUMSYN copies, not the DIGIDRUM ones) */
+        return (uint32_t)((uint8_t *)&prj.dkit - (uint8_t *)&prj);
     return ver == 4u ? pat_at + NPAT * V4_PAT : (uint32_t)((uint8_t *)&prj.crc - (uint8_t *)&prj);
 }
 static uint32_t slot_at(uint32_t k) { return STORE_LO + k * SLOT_SIZE; }
@@ -1046,7 +1048,7 @@ static int slot_valid(uint32_t k, char *name)   /* the slot holds a project: its
     uint32_t h[2], c = 0xFFFFFFFFu, off, body, crc_at;
     uint8_t buf[256];
     uint32_t crc;
-    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 9u && h[1] != 8u && h[1] != 7u && h[1] != 6u && h[1] != 5u && h[1] != 4u))
+    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 10u && h[1] != 9u && h[1] != 8u && h[1] != 7u && h[1] != 6u && h[1] != 5u && h[1] != 4u))
         return 0;
     body = crc_at = prj_body(h[1]);
     for (off = 0; off < body; off += 256u) {    /* the CRC by pieces: no second copy of the project in RAM */
@@ -1204,10 +1206,10 @@ static void prj_sanitize(void)                  /* a loaded project: nothing out
         }
         sed_fix(&prj.sed[t]);
     }
-    for (k = 0; k < NCK; k++) {                 /* format 10: the song's own kits */
-        kitx_t *kx = &prj.ckit[k];
+    for (k = 0; k < 2u * NCK; k++) {            /* the song's own kits: format 10 (DRUMSYN's), 11 (DIGIDRUM's) */
+        kitx_t *kx = k < NCK ? &prj.ckit[k] : &prj.dkit[k - NCK];
         kx->used = kx->used ? 1u : 0u;
-        if (kx->base >= NKIT) kx->base = 0;
+        if (kx->base >= NKIT || k >= NCK) kx->base = 0;
         for (i = 0; i < NDRUM; i++) {
             kx->tune[i] = (int8_t)clampi(kx->tune[i], -24, 24);
             kx->lvl[i] = (int8_t)clampi(kx->lvl[i], -12, 3);
@@ -1237,8 +1239,10 @@ static int prj_load(uint32_t k)
         prj_fit_reset();
     if (ver <= 8)
         prj_loop_reset();
-    if (ver <= 9) {
+    if (ver <= 9)
         memset(prj.ckit, 0, sizeof prj.ckit);   /* (format 10: the song's own kits; a song of before has none) */
+    if (ver <= 10) {
+        memset(prj.dkit, 0, sizeof prj.dkit);   /* (format 11: and DIGIDRUM's) */
         prj.version = PRJ_VERSION;
     }
     if (ver <= 5)

@@ -22,6 +22,9 @@
 typedef struct {
     uint8_t on, drum, crush, kit, tail;         /* tail: chunks left for the blocker's end */
     uint8_t hits, gap;                          /* re-strikes left, chunks to the next */
+    uint8_t smp, key;                           /* DIGIDRUM: a factory sound (dig_on, in kawa_snd.c); its key */
+    const uint8_t *dd;                          /* (its data, its Q14 position and step, where it ends) */
+    uint32_t dpos, dstep, dend;
     int8_t dec;                                 /* the DECAY knob at the hit */
     uint8_t sr;                                 /* the hold's rate (SR_*) */
     int8_t xp;                                  /* the key's pan, echo and reverb sends over the track's (a copied kit: kawa_kits.h) */
@@ -93,8 +96,8 @@ static void drum_on(uint32_t t, uint32_t d, int32_t tune, int32_t crush)   /* tu
 {                                                                       /* crush: the cell's (CRUSH), or -1: the knob */
     drum_t *v, *o;
     const int8_t *p = prj.snd[t].p;
-    uint32_t kp = (uint32_t)clampi(p[P_KIT], 0, NKL - 1), kit = kit_base(kp), j;
-    const kitx_t *kx = kit_x(kp);                /* a copy of a kit: each key's tune, level, pan and sends */
+    uint32_t kp = (uint32_t)clampi(p[P_KIT], 0, NKL - 1), kit = kit_base(E_KIT, kp), j;
+    const kitx_t *kx = kit_x(E_KIT, kp);                /* a copy of a kit: each key's tune, level, pan and sends */
     const drumdef_t *k = &KITS[kit][d & 15u];
     int32_t g = clampi(k->drive + p[P_DRIVE], 0, 30);
     for (j = 0; j < NDV; j++) {                 /* the voices playing: the same drum again, or a hat over a hat, chokes */
@@ -115,6 +118,7 @@ static void drum_on(uint32_t t, uint32_t d, int32_t tune, int32_t crush)   /* tu
     drum_last[t] = (uint8_t)(v - drum[t]);
     drum_next[t] = (uint8_t)((drum_last[t] + 1u) % NDV);
     v->drum = (uint8_t)(d & 15u);
+    v->smp = 0;
     v->kit = (uint8_t)kit;
     v->tune = p[P_TUNE] + tune + (kx ? kx->tune[d & 15u] : 0);
     v->dec = (int8_t)(p[P_DECAY] * 2);

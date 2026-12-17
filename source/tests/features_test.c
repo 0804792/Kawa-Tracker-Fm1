@@ -601,6 +601,64 @@ int main(void)
         CHECK(!prj.sed[2].manual && sed_n(&prj.sed[2]) == 16 && sound_is_preset(2) && prj.snd[2].p[P_SMODE] == 1, "11. back to a note sound with 16 even slices");
         printf("11. a factory sample: loop and edit start again, the star, WORM's markers: %s\n", fails ? "NO" : "ok");
     }
+    /* 12. DIGIDRUM: the factory sounds played as a kit: each key sounds, sits where an acoustic kit does, the hats choke, a copy keeps the mix */
+    {
+        typedef struct { double l, r, tail; } dres_t;
+        dres_t res[16], one, cp, dec;
+        uint32_t c, b, key, dig = 0, k;
+        double sl = 0, sr_ = 0;
+        for (k = 0; k < NPRESET; k++)
+            if (PRESETS[k].engine == E_DIGI) dig = k;
+        CHECK(dig, "12. DIGIDRUM is a factory preset");
+        for (c = 0; c < 19u; c++) {
+            dres_t *r = c < 16u ? &res[c] : c == 16u ? &one : c == 17u ? &cp : &dec;
+            fresh();
+            sound_preset(4, dig);
+            prj.snd[4].p[P_PAN] = 0;
+            prj.snd[4].p[P_ECHO] = 0;
+            prj.snd[4].p[P_VERB] = 0;
+            key = c < 16u ? c : 0u;
+            if (c == 17u) { prj.dkit[0].used = 1; prj.snd[4].p[P_KIT] = 1; }
+            if (c == 18u) prj.snd[4].p[P_DECAY] = -6;
+            if (c == 18u) key = 9;                  /* (the ride: a long sound) */
+            r->l = r->r = r->tail = 0;
+            ev_push(EV_ON, 4, key + 1u, 15, 0, 0);
+            for (b = 0; b < 160u; b++) {
+                uint32_t i;
+                block();
+                for (i = 0; i < BLK; i++) {
+                    double l = out[2u * i], rr = out[2u * i + 1u];
+                    r->l += l * l;
+                    r->r += rr * rr;
+                    if (b >= 60u) r->tail += l * l + rr * rr;
+                }
+            }
+        }
+        for (c = 0; c < 16u; c++)
+            CHECK(res[c].l + res[c].r > 1e8, "12. key %u is silent (%g)", c + 1u, res[c].l + res[c].r);
+        CHECK(res[4].l > res[4].r * 3.0, "12. the closed hat sits left (%g, %g)", res[4].l, res[4].r);
+        CHECK(res[9].r > res[9].l * 3.0, "12. the ride sits right (%g, %g)", res[9].l, res[9].r);
+        CHECK(res[0].l > res[0].r * 0.9 && res[0].l < res[0].r * 1.1, "12. the kick is in the middle (%g, %g)", res[0].l, res[0].r);
+        sl = res[7].l / (res[7].r + 1.0); sr_ = res[6].l / (res[6].r + 1.0);
+        CHECK(sl > 2.0 && sr_ < 0.5, "12. the high tom is left, the low tom right (%g, %g)", sl, sr_);
+        CHECK(res[6].l + res[6].r != res[7].l + res[7].r && res[7].l + res[7].r != res[11].l + res[11].r, "12. the three toms are not the same sound");
+        CHECK(cp.l > one.l * 0.97 && cp.l < one.l * 1.03 && cp.r > one.r * 0.97 && cp.r < one.r * 1.03, "12. a copy with every key as it is: not as the kit (%g, %g)", cp.l, one.l);
+        CHECK(res[9].tail > 1e6 && dec.tail < res[9].tail * 0.3, "12. DECAY below 0 does not shorten the ride (%g, %g)", dec.tail, res[9].tail);
+        /* the hats choke: closed over open stops the open */
+        fresh();
+        sound_preset(4, dig);
+        ev_push(EV_ON, 4, 6, 15, 0, 0);
+        for (b = 0; b < 20u; b++) block();
+        ev_push(EV_ON, 4, 5, 15, 0, 0);
+        for (b = 0; b < 30u; b++) block();
+        {
+            uint32_t j, open_on = 0;
+            for (j = 0; j < NDV; j++)
+                if (drum[4][j].on && drum[4][j].drum == 5u) open_on = 1;
+            CHECK(!open_on, "12. the closed hat did not choke the open one");
+        }
+        printf("12. DIGIDRUM: every key sounds, the kit sits as an acoustic one, hats choke, a copy keeps the mix: %s\n", fails ? "NO" : "ok");
+    }
     /* the SLICE engine's first sound chops (the markers and the slice keys), the SAMPLER's plays the notes */
     prj_new();
     sound_preset(2, preset_first(E_SAMPLE));

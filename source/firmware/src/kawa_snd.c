@@ -262,6 +262,103 @@ static void smp_retune(smpv_t *v, int32_t tr)   /* the table's semitones over th
 }
 
 /* the rising zero crossing nearest to a frame (within 400 frames either way): a loop that joins there does not click */
+/* ---- DIGIDRUM: the drum voices (drum_t, 4 a track) playing factory sounds: dig_on starts a key's sound, dig_chunk renders it */
+static uint8_t digi_src[NDRUM], digi_ready;
+static void digi_init(void)                     /* each key's factory sound, found by its name (255: not in the set) */
+{
+    uint32_t k, i;
+    for (k = 0; k < NDRUM; k++) {
+        digi_src[k] = 255;
+        for (i = 0; i < PRE_N; i++) {
+            const char *a = DIGI_KEY[k].name, *b = PRE_NAME[i];
+            while (*a && *a == *b) a++, b++;
+            if (!*a && !*b) { digi_src[k] = (uint8_t)i; break; }
+        }
+    }
+    digi_ready = 1;
+}
+static void dig_on(uint32_t t, uint32_t d, int32_t tune, int32_t crush)
+{
+    drum_t *v, *o;
+    const int8_t *p = prj.snd[t].p;
+    uint32_t kp = (uint32_t)clampi(p[P_KIT], 0, (int32_t)NCK), j, len, rate;
+    const kitx_t *kx = kit_x(E_DIGI, kp);
+    const digikey_t *k = &DIGI_KEY[d & 15u];
+    const uint8_t *dd;
+    int32_t g = clampi(p[P_DRIVE], 0, 30), semis;
+    if (!digi_ready) digi_init();
+    if (digi_src[d & 15u] == 255 || !smp_source(NUSR + digi_src[d & 15u], &dd, &len, &rate))
+        return;
+    for (j = 0; j < NDV; j++) {                 /* the same key again, or a hat over a hat, chokes */
+        o = &drum[t][j];
+        if (o->on && o->smp && (o->drum == (d & 15u) || ((k->flags & DR_HAT) && (DIGI_KEY[o->drum].flags & DR_HAT))))
+            o->choke = 40000;
+    }
+    {
+        uint32_t pick = NDV, best = 0;
+        for (j = 0; j < NDV; j++) {
+            uint32_t x = (drum_next[t] + j) % NDV;
+            if (!drum[t][x].on) { pick = x; break; }
+            if (!drum[t][x].choke && (pick == NDV || drum[t][x].t > best)) { pick = x; best = drum[t][x].t; }
+        }
+        v = &drum[t][pick == NDV ? drum_next[t] : pick];
+    }
+    drum_last[t] = (uint8_t)(v - drum[t]);
+    drum_next[t] = (uint8_t)((drum_last[t] + 1u) % NDV);
+    semis = clampi(p[P_TUNE] + tune + k->tune + (kx ? kx->tune[d & 15u] : 0), -36, 36);
+    v->smp = 1;
+    v->drum = (uint8_t)(d & 15u);
+    v->kit = 255;
+    v->dd = dd;
+    v->dpos = 0;
+    v->dend = (len - 2u) << SMP_Q;
+    v->dstep = (((rate << SMP_Q) / 44100u) * (semi_ratio(semis) >> 4)) >> 12;
+    if (!v->dstep) v->dstep = 1u;
+    v->dec = p[P_DECAY];
+    v->ae = 65535;
+    v->drive = 256 + 48 * g + 8 * g * g;        /* Q8, as the drums' */
+    v->xp = (int8_t)clampi(k->pan, -7, 7);
+    v->xe = v->xv = 0;
+    if (kx) {
+        if (kx->lvl[d & 15u])
+            v->drive = (int32_t)((uint32_t)v->drive * (uint32_t)(clampi(kx->lvl[d & 15u], -12, 3) + 12) * 5461u >> 16);
+        v->xp = (int8_t)clampi(k->pan + kx->pan[d & 15u], -7, 7);
+        v->xe = (uint8_t)clampi(kx->echo[d & 15u], 0, 15);
+        v->xv = (uint8_t)clampi(kx->verb[d & 15u], 0, 15);
+    }
+    v->crush = (uint8_t)clampi(crush >= 0 ? crush : p[P_KCRUSH], 0, 7);
+    v->choke = 0;
+    v->tail = 0;
+    v->hits = 0;
+    v->t = 0;
+    v->on = 1;
+}
+static void dig_chunk(drum_t *v, int32_t *out)
+{
+    uint32_t i;
+    int32_t e0 = v->ae, e1, ka, m = crush_mask(v->crush);
+    if (!v->on)
+        return;
+    ka = v->choke ? (int32_t)v->choke : v->dec < 0 ? DECAY_K[clampi(54 + v->dec * 4, 8, 63)] : 65535;   /* DECAY under 0: shorter */
+    e1 = v->ae = (int32_t)((uint32_t)e0 * (uint32_t)ka >> 16);
+    for (i = 0; i < CHUNK; i++) {
+        uint32_t k = v->dpos >> SMP_Q, f = v->dpos & 0x3FFFu;
+        int32_t x0, x1, s, g;
+        if (v->dpos >= v->dend) { v->on = 0; break; }
+        x0 = BRK_ULAW[v->dd[k]];
+        x1 = BRK_ULAW[v->dd[k + 1u]];
+        s = x0 + (((x1 - x0) * (int32_t)f) >> 14);
+        s = dsat((s * v->drive) >> 8) & m;
+        g = e0 + (((e1 - e0) * (int32_t)i) >> 4);
+        out[i] += (s * (g >> 1)) >> 15;
+        v->dpos += v->dstep;
+    }
+    v->t += CHUNK;
+    if (e1 < 40)
+        v->on = 0;
+}
+static void dv_chunk(drum_t *v, int32_t *out) { if (v->smp) dig_chunk(v, out); else drum_chunk(v, out); }
+
 static uint32_t smp_zero(const uint8_t *d, uint32_t len, uint32_t at)
 {
     uint32_t j;
@@ -509,7 +606,9 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
             fm6_note_init(n, fp, (int32_t)note + fp[FP_TRNSP] - 24, (int32_t)(vol * 8u + 7u), 1);
             fm6_lfo_key(&fm_lfo);
         }
-    } else if (e == E_KIT)
+    } else if (e == E_DIGI)
+        dig_on(t, cell_idx(note) & 15u, (trick(k, FX_PITCH, &sv) ? sv : 0) + v->tb_tr + (cell_idx(note) >= 16u ? 12 : 0), trick(k, FX_CRUSH, &sv) ? sv : -1);
+    else if (e == E_KIT)
         drum_on(t, cell_idx(note) & 15u, (trick(k, FX_PITCH, &sv) ? sv : 0) + v->tb_tr + (cell_idx(note) >= 16u ? 12 : 0), trick(k, FX_CRUSH, &sv) ? sv : -1);   /* (17..32: the same drum, tuned up) */
     else {
         if (nm == NM_SLICE && cell_idx(note) >= 16u) smp_extra = 12;
@@ -614,7 +713,7 @@ static void tb_apply(uint32_t t, int hit)
     case TB_CRUSH:
         v->crush = (uint8_t)clampi(fv, 0, 7);
         if (IS_SMP(e)) smp[t][smp_next[t] ^ 1u].crush = v->crush;
-        if (e == E_KIT) drum[t][drum_last[t]].crush = v->crush;
+        if (IS_KIT(e)) drum[t][drum_last[t]].crush = v->crush;
         break;
     case TB_VSL: v->tb_vsl = (int8_t)clampi(fv, -15, 15); break;
     case TB_PAN: v->npan = (int8_t)clampi(fv, -7, 7); break;
@@ -694,7 +793,7 @@ static void track_chunk(uint32_t t, int32_t *out)
     uint32_t e = prj.snd[t].engine, i, dest = (uint32_t)p[P_LFOD];
     int32_t raw[CHUNK], pit, gain, tgt, da, amp, amp0, fxa = p[P_FXA];
     kit_nx = 0;
-    int32_t ton = TON_A[clampi(e == E_KIT ? p[P_KTON] : IS_SMP(e) ? p[P_STON] : p[P_TON], 0, 15)];
+    int32_t ton = TON_A[clampi(IS_KIT(e) ? p[P_KTON] : IS_SMP(e) ? p[P_STON] : p[P_TON], 0, 15)];
     int active = v->stage != 0 || v->amp != 0;
     lfo_chunk(v, p);
     switch (v->stage) {                         /* ADSR, once a chunk */
@@ -844,7 +943,7 @@ static void track_chunk(uint32_t t, int32_t *out)
             if (!fmn[0].live && !fmn[1].live && !v->stage)
                 active = 0;
         }
-    } else if (e == E_KIT) {
+    } else if (IS_KIT(e)) {
         if (cpu_shed >= 3u) drum[t][drum_next[t]].on = 0;   /* (the governor: the older voice goes) */
         for (i = 0; i < NDV; i++) {
             drum_t *dv = &drum[t][i];
@@ -853,7 +952,7 @@ static void track_chunk(uint32_t t, int32_t *out)
                 uint32_t j;
                 for (j = 0; j < CHUNK; j++)
                     vb[j] = 0;
-                drum_chunk(dv, vb);
+                dv_chunk(dv, vb);
                 for (j = 0; j < CHUNK; j++)
                     raw[j] += vb[j];
                 kit_vx[kit_nx].pan = dv->xp;
@@ -861,7 +960,7 @@ static void track_chunk(uint32_t t, int32_t *out)
                 kit_vx[kit_nx].v = dv->xv;
                 kit_nx++;
             } else
-                drum_chunk(dv, raw);
+                dv_chunk(dv, raw);
         }
         if (ton < 32767)
             for (i = 0; i < CHUNK; i++) { v->lp += (int32_t)(((int64_t)(raw[i] - v->lp) * ton) >> 15); raw[i] = v->lp; }

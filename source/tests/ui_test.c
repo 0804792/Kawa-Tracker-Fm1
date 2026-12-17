@@ -1024,7 +1024,7 @@ int main(void)
             keyp(KEY_OF_WHITE[5], 1); keyp(KEY_OF_WHITE[5], 0);
             CHECK(kk_cur != 3 && kk_cur < 16u, "27. a key played is the one the knobs edit (%u)", kk_cur);
             kq = kk_cur;
-            CHECK(!kit_x(2) && prj.snd[4].p[P_KIT] == 2, "27. a factory kit is not a copy");
+            CHECK(!kit_x(E_KIT, 2) && prj.snd[4].p[P_KIT] == 2, "27. a factory kit is not a copy");
             knob(1, 2);
             CHECK(prj.snd[4].p[P_KIT] == (int8_t)NKIT && prj.ckit[0].used && prj.ckit[0].base == 2, "27. the first turn makes copy 1 of TECHNO (kit %d, base %u)", prj.snd[4].p[P_KIT], prj.ckit[0].base);
             CHECK(prj.ckit[0].tune[kq] == 2, "27. TUNE of the key (%d)", prj.ckit[0].tune[kq]);
@@ -1051,6 +1051,39 @@ int main(void)
         }
         printf("27. the KEYS pages: copies of a kit, a mix a key: ok\n");
     }
+
+    {                                           /* 28. DIGIDRUM: an engine of its own (DRUMSYN is the old KIT), the same pages and keys; a copy of its kit by the KIT knob */
+        uint32_t pg, found = 0, dig = 0, k;
+        fresh();
+        for (k = 0; k < NPRESET; k++)
+            if (PRESETS[k].engine == E_DIGI) dig = k;
+        CHECK(dig && E_N == 7u, "28. DIGIDRUM is an engine and a factory sound");
+        CHECK(!strcmp(ENGINE_NAMES[1][E_KIT], "DRUMSYN") && !strcmp(ENGINE_NAMES[1][E_DIGI], "DIGIDRUM"), "28. the engines are called DRUMSYN and DIGIDRUM");
+        cur_trk = 4;
+        sound_preset(4, dig);
+        set_page(PG_SOUND);
+        for (pg = 0; pg < 8u; pg++) { snd_page = (uint8_t)pg; if (sp_at(4, snd_page) == SP_KEYS) { found = 1; break; } }
+        CHECK(found && sp_n(4) == 8, "28. DIGIDRUM has the KEYS pages");
+        CHECK(!strcmp(drum_code(4, 4, 1), "CHH") && !strcmp(drum_code(4, 6, 1), "LTM") && !strcmp(drum_code(4, 7, 1), "HTM") && !strcmp(drum_code(4, 11, 1), "MTM"), "28. the keys are labelled as an acoustic kit");
+        if (found) {
+            kk_cur = 0;
+            knob(0, 6);
+            CHECK(kk_cur == 6, "28. K1 chooses the key");
+            knob(1, 3);
+            CHECK(prj.snd[4].p[P_KIT] == 1 && prj.dkit[0].used && prj.dkit[0].tune[6] == 3 && !prj.ckit[0].used, "28. the first turn makes DIGIDRUM copy 1 (kit %d, tune %d)", prj.snd[4].p[P_KIT], prj.dkit[0].tune[6]);
+            knob(3, 2);
+            CHECK(prj.dkit[0].pan[6] == 2, "28. PAN of the key");
+        }
+        snd_page = 0;
+        prj.snd[4].p[P_KIT] = 0;
+        knob(0, 1);
+        CHECK(prj.snd[4].p[P_KIT] == 1, "28. the KIT knob goes from the kit to its first copy");
+        prj.snd[4].p[P_KIT] = 8;
+        knob(0, 5);
+        CHECK(prj.snd[4].p[P_KIT] == 8, "28. and stops at the last copy");
+        printf("28. DIGIDRUM: the engine, its keys and copies: ok\n");
+    }
+
 
 
     printf("ui_test: %s\n", fails ? "FAILED" : "passed");

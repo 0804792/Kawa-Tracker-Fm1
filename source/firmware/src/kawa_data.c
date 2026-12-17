@@ -13,14 +13,15 @@ static const char *const LANG_CODE[LANG_N] = {"FR", "EN", "ES"};
 #define SRC_N (NUSR + PRE_N)                  /* the sources: the entries (MY 1 ..), then the presets (kawa_presets.h) */
 #define NUSR 16u                               /* the user samples, entries of any size (kawa_sysex.c) */
 #define NTRK 6u                                /* six tracks: the FM-1's audio interrupt keeps a wide margin */
-enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_N };
+enum { E_PULSE, E_WAVE, E_NOISE, E_FM, E_KIT, E_SAMPLE, E_DIGI, E_N };   /* E_KIT is DRUMSYN, E_DIGI DIGIDRUM (a kit of the factory sounds); new ones go on the end: songs keep the numbers */
 #define E_SAMPLER_V6 6u                         /* formats 4 to 6: the notes-only sample engine; it is the SAMPLE engine, MODE NOTES, now */
 #define IS_SMP(e) ((e) == E_SAMPLE)
-static const char *const ENGINE_NAMES[LANG_N][E_N] = {{"CARRE", "ONDE", "BRUIT", "FM", "KIT", "ECHANT"},
-                                                      {"PULSE", "WAVE", "NOISE", "FM", "KIT", "SAMPLE"},
-                                                      {"PULSO", "ONDA", "RUIDO", "FM", "KIT", "SAMPLE"}};
+#define IS_KIT(e) ((e) == E_KIT || (e) == E_DIGI)   /* the engines played as 16 drums on the 16 keys */
+static const char *const ENGINE_NAMES[LANG_N][E_N] = {{"CARRE", "ONDE", "BRUIT", "FM", "DRUMSYN", "ECHANT", "DIGIDRUM"},
+                                                      {"PULSE", "WAVE", "NOISE", "FM", "DRUMSYN", "SAMPLE", "DIGIDRUM"},
+                                                      {"PULSO", "ONDA", "RUIDO", "FM", "DRUMSYN", "SAMPLE", "DIGIDRUM"}};
 #define ENGINE_NAME ENGINE_NAMES[lang]
-static const uint8_t ENGINE_ICON[E_N] = {ICO_PULSE, ICO_WAVE, ICO_NOISE, ICO_FM, ICO_KIT, ICO_SAMPLE};
+static const uint8_t ENGINE_ICON[E_N] = {ICO_PULSE, ICO_WAVE, ICO_NOISE, ICO_FM, ICO_KIT, ICO_SAMPLE, ICO_KIT};
 
 /* ---- themes (OPTIONS, KNOB 1): the screen's colours. KAWA is the look of 0.1 */
 typedef struct {
@@ -163,6 +164,11 @@ static const pdesc_t PDESC[E_N][NPARAM] = {
      PD_NONE, {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0},
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
+    /* DIGIDRUM: as the KIT engine (DRUMSYN), over the factory sounds: its one kit and the song's copies of it; DECAY shortens the sounds */
+    {{PDN("KIT", "KIT", "KIT"), 0, NCK, K_LIST, L_DKITS}, {PDN("ACCORD", "TUNE", "AFINA"), -12, 12, K_SIGN, 0},
+     {PDN("DECLIN", "DECAY", "CAIDA"), -8, 8, K_SIGN, 0}, {PDN("SATURE", "DRIVE", "SATURA"), 0, 15, K_NUM, 0},
+     {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0}, PD_NONE, PD_NONE,
+     PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
 };
 /* the pages of the SOUND page (EDIT again: the next one); the FM track has two more: its operators; a SAMPLE
  * track one: its sample's edit. Every track has its TABLE last */
@@ -252,6 +258,7 @@ static const preset_t PRESETS[] = {
     {{"MON SAMPLE 14", "MY SAMPLE 14", "MI SAMPLE 14"}, E_SAMPLE, {13, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
     {{"MON SAMPLE 15", "MY SAMPLE 15", "MI SAMPLE 15"}, E_SAMPLE, {14, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
     {{"MON SAMPLE 16", "MY SAMPLE 16", "MI SAMPLE 16"}, E_SAMPLE, {15, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
+    {{"DIGIDRUM", "DIGIDRUM", "DIGIDRUM"}, E_DIGI, {0, 0, 0, 0, 0, 15, 0, 0}, {0, 15, 15, 15}},
 };
 #define KIT_DEMO 6                              /* the demo's kit (its first knob): SNES */
 #define NPRESET ((uint8_t)(sizeof(PRESETS) / sizeof(PRESETS[0])))
