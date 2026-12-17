@@ -850,6 +850,29 @@ int main(void)
         ev_push(EV_OFF, t3, 48, 0, 0, 0);
         for (b = 0, guard = 0; guard++ < 1500u && (tk[t3].stage || xv[t3][0].stage || xv[t3][1].stage || xv[t3][2].stage); b++) block();
         CHECK(!xv[t3][0].stage && !xv[t3][1].stage && !xv[t3][2].stage, "14. the chord's voices never end");
+        /* a chord does not hang: with POLY 1 the next note stops its notes; with POLY 2 the notes before stay (as notes held) */
+        for (poly = 1; poly <= 2u; poly++) {
+            uint32_t n_live = 0;
+            fresh();
+            prj.snd[t3].engine = E_PULSE; prj.snd[t3].p[P_S0] = 2;
+            prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_SUS] = 15; prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_REL] = 8;
+            prj.snd[t3].pad = (uint8_t)((poly - 1u) << 4);
+            ev_push(EV_ON, t3, 48, 15, FX_CHD, 5);   /* a four-note chord */
+            for (b = 0; b < 6u; b++) block();
+            ev_push(EV_ON, t3, 60, 15, 0, 0);        /* the next note, no chord */
+            for (b = 0; b < 3u; b++) block();
+            for (j = 0; j < 3u; j++)
+                if (xv[t3][j].stage || xv[t3][j].amp) n_live++;
+            if (poly == 1u) CHECK(n_live == 0u, "14. POLY 1: the chord hangs after the next note (%u voices still sound)", n_live);
+            else CHECK(n_live >= 2u, "14. POLY 2: the notes held before are gone (%u voices)", n_live);
+            ev_push(EV_ON, t3, 64, 15, FX_CHD, 0);   /* a smaller chord after a bigger one */
+            ev_push(EV_ON, t3, 67, 15, FX_CHD, 2);
+            for (b = 0; b < 3u; b++) block();
+            n_live = 0;
+            for (j = 0; j < 3u; j++)
+                if (xv[t3][j].stage) n_live++;
+            if (poly == 1u) CHECK(n_live == 1u, "14. POLY 1: a chord of two notes after a chord of four leaves %u extra voices (want 1)", n_live);
+        }
         /* NOISE has no voices; the page and the stored value */
         fresh();
         prj.snd[t3].engine = E_NOISE;

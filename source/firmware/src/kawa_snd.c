@@ -627,6 +627,11 @@ static void voice_on(uint32_t t, uint32_t note, uint32_t vol, const tricks_t *k,
         int32_t gv0;
         uint32_t poly = SND_POLY(t);
         int glide0 = (trick(k, FX_GLIDE, &gv0) || p[P_GLIDE]) && v->stage && v->stage < 4u;
+        if (poly <= 1u && !glide0) {            /* one voice: the new note takes over, a chord's other notes stop (their gain ramps down in a chunk) */
+            uint32_t q;
+            for (q = 0; q < NXV; q++)
+                xv[t][q].stage = 0, xv[t][q].env = 0, xv[t][q].gate = 0;
+        }
         if (poly > 1u && !glide0 && v->stage) {
             xv_t *x = xv_alloc(t, poly - 1u);
             x->stage = v->stage; x->gate = v->gate; x->vol = (uint8_t)(v->volq >> 16); x->shape = v->shape; x->crush = v->crush;
