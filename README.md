@@ -112,7 +112,7 @@ so the songs play the same on both. A single `.kawasong` or `.kawasample` file c
 **From a terminal**, with the FM-1 on: `python3 install/kawa_songs.py backup` writes a folder with each song (`.kawasong`), each
 sample (`.kawasample`) and a `backup.kawabackup` that holds them all; `backup --songs-only` leaves the samples out. `list` shows what is on
 the FM-1; `restore 2 song.kawasong` puts a song into slot 2; `restore my-03-KICK.kawasample 3` puts a sample into MY 3;
-`restore backup.kawabackup` puts everything back (`--clear` also empties the sample slots the file does not have); `check FILE` tests a file
+`restore backup.kawabackup` puts everything back (`--clear` empties every sample slot first, so the samples fit side by side; use it for a straight copy); `check FILE` tests a file
 without the FM-1. The autosave is saved but never written back. Restoring replaces what is in the slots at once: back up first.
 Needs `rtmidi2` or `mido` with `python-rtmidi`, as the sample tool. Song backup needs KAWA step 36 or later on the FM-1, sample backup step 37.
 

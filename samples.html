@@ -265,7 +265,7 @@ body.dragging .overlay { display: grid; }
   <div class="row">
     <button type="button" id="bk-backup" disabled>Back up my FM-1</button>
     <button type="button" id="bk-restore" disabled>Restore from a file…</button>
-    <label class="note"><input type="checkbox" id="bk-clear"> Also empty the sample slots the file does not have</label>
+    <label class="note"><input type="checkbox" id="bk-clear"> Empty all sample slots first (recommended for a full backup)</label>
     <input class="vh" id="bk-file" type="file" accept=".kawabackup,.kawasong,.kawasample">
   </div>
   <div class="bar" id="bk-bar" hidden><i></i></div>
@@ -994,7 +994,7 @@ async function restoreFile(file) {
             sg.forEach(e => ul.appendChild(el("li", "", "Song " + e.slot + ": " + e.info.name + (songs[e.slot] && songs[e.slot].format ? " (replaces " + songs[e.slot].name + ")" : ""))));
             b.appendChild(ul);
             if (entries.some(e => e.kind === 1 && e.slot === 0)) b.appendChild(el("p", "", "The autosave in the file is not restored."));
-            if (clear) b.appendChild(el("p", "", "The sample slots the file does not have are emptied."));
+            if (clear) b.appendChild(el("p", "", "Every sample slot is emptied first, so the samples go in side by side."));
             b.appendChild(el("p", "strong", "Press PLAY on the FM-1 first if it is playing. Do not unplug it or switch it off until this is done."));
         }, "Restore", "Cancel");
         if (!ok) return;

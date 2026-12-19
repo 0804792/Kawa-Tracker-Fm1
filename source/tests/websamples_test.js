@@ -1171,6 +1171,34 @@ function songBytes(name, seed, format = 12, len = 34552) {
     return d;
 }
 
+test("restore with 'empty first': the slots the file refills are emptied too, so a long sample finds its room in one piece", async () => {
+    const mk = (n, seed) => { const r = rng(seed), d = new Uint8Array(n); for (let i = 0; i < n; i++) d[i] = (r() * 256) | 0; return d; };
+    const big = mk(30 * 4096 - 256, 1), small = mk(1500, 2), oldBig = mk(20 * 4096 - 256, 3), oldSmall = mk(1500, 4);
+    let file;
+    await withFm1({}, async (a, ba) => {
+        await a.send(5, big, 22050, "BIG");
+        await a.send(6, small, 22050, "SMALL");
+        file = K.bundle((await K.backupAll(a)).entries);
+    });
+    // the other FM-1 holds an old, large sample in a slot the file refills: without 'empty first' the long one finds no room
+    await withFm1({}, async (b, bb) => {
+        await b.send(5, oldSmall, 22050, "OLDS");
+        await b.send(6, oldBig, 22050, "OLDB");
+        await assert.rejects(() => K.restoreAll(b, K.unbundle(file), { clear: false }), /memory is full/);
+    });
+    await withFm1({}, async (b, bb) => {
+        await b.send(5, oldSmall, 22050, "OLDS");
+        await b.send(6, oldBig, 22050, "OLDB");
+        await b.send(9, oldSmall, 22050, "GONE");
+        const done = await K.restoreAll(b, K.unbundle(file), { clear: true });
+        assert.equal(done.length, 2);
+        assert.deepEqual(Array.from(bb.dev.slotSound(5)), Array.from(big));
+        assert.deepEqual(Array.from(bb.dev.slotSound(6)), Array.from(small));
+        assert.equal(bb.dev.usrData[9], null, "the slot the file does not have is emptied too");
+        noBad(bb.dev);
+    });
+});
+
 test("backup and restore: songs and samples from one FM-1 to another, through a .kawabackup, the same bytes", async () => {
     const songs = [songBytes("AUTO ONE", 1), songBytes("CHIP FOLLE", 2), null, songBytes("ABYSSE", 3, 11, 34384)];
     const snd1 = K.prepare(K.fromChannels([tone(22050, 0.6, 220, 0.7, 0.8)], 22050)).data, snd2 = K.prepare(K.fromChannels([noise(22050, 1.4, 0.5, 4)], 22050)).data;

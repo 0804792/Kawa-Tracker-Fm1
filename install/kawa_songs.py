@@ -9,7 +9,7 @@
   python3 install/kawa_songs.py restore 2 song.kawasong   a song into slot 1, 2 or 3 (not the autosave)
   python3 install/kawa_songs.py restore 5 break.kawasample   a sample into MY 5 (1 to 16)
   python3 install/kawa_songs.py restore backup.kawabackup    everything in the file: its samples first, then its songs, so the songs
-                                                          play as they did; add --clear to empty the MY slots the file does not have
+                                                          play as they did; add --clear to empty every MY slot first, so the samples go in side by side
   python3 install/kawa_songs.py check FILE                is the file whole (no FM-1 needed)
 
 The slots are the ones on the PROJECT page: AUTO (the autosave, what the FM-1 starts with), 1, 2 and 3.
@@ -389,14 +389,14 @@ def do_restore_all(dev, file, clear):
     for s, d in songs:
         print(f"  song {s}: {cur_s[s][1] if cur_s[s][0] else 'empty'} -> {song_ok(d)[1]}")
     if clear:
-        gone = [k for k in range(NSMP) if cur_m[k][0] and k not in [s for s, _ in smps]]
-        print("  and empty the MY slots: " + (", ".join(str(k + 1) for k in gone) or "none are in use"))
+        gone = [k for k in range(NSMP) if cur_m[k][0]]
+        print("  after first emptying every MY slot in use (the ones the file refills too): " + (", ".join(str(k + 1) for k in gone) or "none are in use"))
     if input("Type YES to go on: ").strip() != "YES":
         raise SystemExit("not done")
     print("Sending: do not switch the FM-1 off. KAWA must be stopped.")
     if clear:                                   # (first: the room they held may be needed)
         for k in range(NSMP):
-            if cur_m[k][0] and k not in [s for s, _ in smps]:
+            if cur_m[k][0]:
                 b = dev.ask("ERASE", bytes([k]), timeout=8)
                 if b[0]:
                     raise SystemExit(f"ERASE MY {k + 1}: {RC.get(b[0], b[0])}")
@@ -417,7 +417,7 @@ def main():
     r = sub.add_parser("restore")
     r.add_argument("first", help="a slot number (with a .kawasong or .kawasample), or a .kawabackup")
     r.add_argument("second", nargs="?")
-    r.add_argument("--clear", action="store_true", help="with a .kawabackup: also empty the MY slots the file does not have")
+    r.add_argument("--clear", action="store_true", help="with a .kawabackup: empty every MY slot first, so the samples fit")
     c = sub.add_parser("check")
     c.add_argument("file")
     a = ap.parse_args()

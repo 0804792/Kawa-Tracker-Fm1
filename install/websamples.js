@@ -93,7 +93,7 @@ function messageOf(code, d) {
     case "order":
         return "The transfer went out of order (a frame was lost). Send it again.";
     case "full":
-        return "The FM-1's sample memory is full. Erase a sample you no longer need, then send again.";
+        return "The FM-1's sample memory is full, or what is left of it is in pieces. Erase a sample you no longer need, then send again. When restoring a backup, tick \"Empty all sample slots first\": it empties every sample slot first.";
     case "oldfw":
         return "This FM-1 runs an older KAWA that does not know this page's protocol. Update the FM-1 to the firmware " +
                "that came with this page (or use the matching older page).";
@@ -848,10 +848,9 @@ async function restoreAll(fm1, entries, opts, hooks) {
     const o = opts || {}, h = hooks || {}, done = [];
     const samples = entries.filter(e => e.kind === 2 && e.slot >= 0).sort((a, b) => b.data.length - a.data.length);
     const songs = entries.filter(e => e.kind === 1 && e.slot >= 1 && e.slot < SONG_NSLOT);
-    if (o.clear) {
-        const keep = new Set(samples.map(e => e.slot));
+    if (o.clear) {                                   // every used slot, the ones the file refills too: the room they hold is needed in one piece
         for (const s of await fm1.list()) {
-            if (s.used && !keep.has(s.slot)) {
+            if (s.used) {
                 if (h.step) h.step("Emptying " + slotName(s.slot));
                 await fm1.erase(s.slot);
             }
