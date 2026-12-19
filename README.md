@@ -103,6 +103,13 @@ The **[sample importer](https://guizmoh.github.io/Kawa-Tracker-Fm1/samples.html)
 On a SAMPLE track, choose SOURCE = MY 1 to 4. Without a browser:
 `python3 install/kawa_samples.py put 1 my-sound.wav` (and `list`).
 
+## Back up your songs
+
+Over USB, with the FM-1 on: `python3 install/kawa_songs.py backup` copies the autosave and slots 1 to 3 into a folder, each as a
+checked `.kawasong` file (about 34 KB), while KAWA plays or not. `list` shows what is on the FM-1; `restore 2 song.kawasong` puts
+a file into slot 2 (KAWA stopped; the slot is replaced, so back up first; the autosave is never written); `check song.kawasong`
+tests a file without the FM-1. The song commands need KAWA step 36 or later on the FM-1. Needs `rtmidi2` or `mido` with `python-rtmidi`, as the sample tool.
+
 ## Something wrong?
 
 - **The installer does not find the FM-1:** a data cable, the FM-1 switched on, no other MIDI program open; for the browser, Chrome or Edge.

@@ -21,8 +21,16 @@
  *   5 ERASE entry                    -> rc, entry
  *   6 LIST [first]                   -> rc, first, count (<= 4), then per entry: used, rate (2 B), len (3 B),
  *                                       name (12 B), sectors, first sector
+ * The songs (KAWA 0.10 + step 36: the four project slots, 0 the autosave, 1 to 3 the user's):
+ *   7 SONG_LIST                      -> rc, 4, slot size (3 B LE), per slot: format (0: empty or damaged), name (16 B), length (3 B LE:
+ *                                       the bytes of the song, its CRC included)
+ *   8 SONG_READ slot off(3 B LE) n   -> rc, slot, off(3 B), n <= 80 bytes of the slot as they lie in the flash (read only; the song
+ *                                       goes on playing: read it again if the CRC of the file is not right, an autosave may have run)
+ *   9 SONG_BEGIN slot len(3 B LE)    -> rc, slot         (slots 1 to 3, stopped only: the slot is erased; the first 8 bytes wait in RAM)
+ *  10 SONG_WRITE slot off(3 B LE) data -> rc, slot, off(3 B)  (in order, no gap, data <= 128 B)
+ *  11 SONG_END slot                  -> rc, slot        (the first 8 bytes go in last, then the song's CRC is checked: a bad one is erased)
  * Codes: 0 ok, 1 bad arguments, 2 busy (playing), 3 flash, 4 CRC, 5 no session / out of order, 6 no room. */
-enum { KW_INFO = 1, KW_BEGIN, KW_WRITE, KW_END, KW_ERASE, KW_LIST };
+enum { KW_INFO = 1, KW_BEGIN, KW_WRITE, KW_END, KW_ERASE, KW_LIST, KW_SONG_LIST, KW_SONG_READ, KW_SONG_BEGIN, KW_SONG_WRITE, KW_SONG_END };
 enum { KW_OK, KW_EARGS, KW_EBUSY, KW_EFLASH, KW_ECRC, KW_ESTATE, KW_EFULL };
 #define USR_SEC 0x1000u                         /* the flash's erase unit */
 #define USR_NS ((STORE_HI - USR_AT) / USR_SEC)  /* sectors in the sample area (37) */
@@ -204,6 +212,46 @@ static int kw_take_slot(uint32_t k)             /* stop what reads it, hold the 
     return KW_OK;
 }
 
+/* ---- the songs: reading a slot, and writing one (slots 1 to 3) in a session of its own */
+static uint8_t sg_slot = 0xFF;                  /* the slot being written (0xFF: none) */
+static uint32_t sg_len, sg_next;
+static uint8_t sg_head[8], sg_last_rc;
+
+static void sg_end_session(void)
+{
+    sg_slot = 0xFF;
+    audio_hold = 0;
+}
+static int sg_erase(uint32_t k)                 /* every sector of the slot */
+{
+#if defined(DINGHY_HOST) || defined(KAWA_WASM)
+    memset(host_flash[k], 0xFF, SLOT_SIZE);
+    store_gen++;
+    return 0;
+#else
+    uint32_t s, took;
+    if (!flash_ok)
+        return -1;
+    for (s = 0; s < SLOT_SIZE; s += 0x1000u) {
+        int rc = fl_erase4k(slot_at(k) + s, &took);
+        fm1_wdt_feed();
+        if (rc) return rc;
+    }
+    return 0;
+#endif
+}
+static int sg_prog(uint32_t k, uint32_t off, const uint8_t *p, uint32_t n)
+{
+#if defined(DINGHY_HOST) || defined(KAWA_WASM)
+    uint32_t i;
+    for (i = 0; i < n; i++) host_flash[k][off + i] &= p[i];
+    store_gen++;
+    return 0;
+#else
+    return flash_ok ? fl_write(slot_at(k) + off, p, n) : -1;
+#endif
+}
+
 static void kw_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
 {
     uint8_t r[100];
@@ -222,7 +270,8 @@ static void kw_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
         r[14] = (uint8_t)USR_NS;
         for (i = 0; i < NUSR; i++) r[14] = (uint8_t)(r[14] - usr_ns[i]);
         r[15] = 3;                              /* the protocol: 3 (entries of any size; the mode a sound was sent for) */
-        kw_reply(cmd, r, 16);
+        r[16] = 1;                              /* (step 36: the song commands are there) */
+        kw_reply(cmd, r, 17);
         return;
     }
     case KW_BEGIN: {
@@ -321,6 +370,83 @@ static void kw_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
         kw_reply(cmd, r, 3 + cnt * 20u);
         return;
     }
+    case KW_SONG_LIST: {
+        uint32_t q;
+        r[1] = (uint8_t)NSLOT;
+        r[2] = (uint8_t)SLOT_SIZE; r[3] = (uint8_t)(SLOT_SIZE >> 8); r[4] = (uint8_t)(SLOT_SIZE >> 16);
+        for (q = 0; q < NSLOT; q++) {
+            uint8_t *o = r + 5 + q * 20u;
+            char nm[16];
+            int ver;
+            uint32_t len;
+            memset(nm, 0, sizeof nm);
+            ver = slot_valid(q, nm);
+            len = ver ? prj_body((uint32_t)ver) + 4u : 0u;
+            o[0] = (uint8_t)ver;
+            for (i = 0; i < 16u; i++) o[1 + i] = (uint8_t)(ver ? nm[i] : 0);
+            o[17] = (uint8_t)len; o[18] = (uint8_t)(len >> 8); o[19] = (uint8_t)(len >> 16);
+        }
+        kw_reply(cmd, r, 5 + NSLOT * 20u);
+        return;
+    }
+    case KW_SONG_READ: {
+        uint32_t off = n >= 4u ? (uint32_t)a[1] | (uint32_t)a[2] << 8 | (uint32_t)a[3] << 16 : 0u, len = n >= 5u ? a[4] : 0u;
+        if (n != 5u || k >= NSLOT || len < 1u || len > 80u || off + len > SLOT_SIZE) { r[0] = KW_EARGS; r[2] = r[3] = r[4] = 0; kw_reply(cmd, r, 5); return; }
+        r[2] = a[1]; r[3] = a[2]; r[4] = a[3];
+        if (store_read(k, off, r + 5, len)) { r[0] = KW_EFLASH; kw_reply(cmd, r, 5); return; }
+        kw_reply(cmd, r, 5 + len);
+        return;
+    }
+    case KW_SONG_BEGIN: {
+        uint32_t len = n == 4u ? (uint32_t)a[1] | (uint32_t)a[2] << 8 | (uint32_t)a[3] << 16 : 0u;
+        if (n != 4u || k < 1u || k >= NSLOT || len < 64u || len > SLOT_SIZE) { r[0] = KW_EARGS; break; }
+        if (sq_play) { r[0] = KW_EBUSY; break; }
+        if (kw_slot != 0xFFu) kw_end_session();
+        smp_kill = 1;                           /* (as a sample's slot: nothing reads the flash while it is erased) */
+        kw_hold_wait();
+        audio_hold = 1;
+        kw_hold_wait();
+        if (sg_erase(k)) { r[0] = KW_EFLASH; sg_end_session(); break; }
+        sg_slot = (uint8_t)k;
+        sg_len = len;
+        sg_next = 0;
+        names_ok[k] = 0;
+        break;
+    }
+    case KW_SONG_WRITE: {
+        uint32_t off = n >= 4u ? (uint32_t)a[1] | (uint32_t)a[2] << 8 | (uint32_t)a[3] << 16 : 0xFFFFFFFFu, len = n >= 4u ? n - 4u : 0u;
+        r[2] = n >= 4u ? a[1] : 0; r[3] = n >= 4u ? a[2] : 0; r[4] = n >= 4u ? a[3] : 0;
+        kw_ms = fm1_ms;
+        if (n < 5u || len > 128u || sg_slot == 0xFFu || off + len > sg_len) { r[0] = (uint8_t)(sg_slot == 0xFFu ? KW_ESTATE : KW_EARGS); kw_reply(cmd, r, 5); return; }
+        if (k != sg_slot) { r[0] = KW_ESTATE; kw_reply(cmd, r, 5); return; }
+        if (off + len == sg_next && off < sg_next) {   /* the same frame again (its reply was lost) */
+            r[0] = sg_last_rc;
+            kw_reply(cmd, r, 5);
+            return;
+        }
+        if (off != sg_next) { r[0] = KW_ESTATE; kw_reply(cmd, r, 5); return; }
+        for (i = 0; i < len; i++)               /* (the first 8 bytes are the magic and the format: they go in last, as store_write does) */
+            if (off + i < 8u) sg_head[off + i] = a[4u + i];
+        if (off + len > 8u) {
+            uint32_t from = off < 8u ? 8u - off : 0u;
+            if (sg_prog(k, off + from, a + 4u + from, len - from)) r[0] = KW_EFLASH;
+        }
+        if (r[0] == KW_OK) sg_next = off + len;
+        sg_last_rc = r[0];
+        kw_reply(cmd, r, 5);
+        return;
+    }
+    case KW_SONG_END: {
+        if (n != 1u) { r[0] = KW_EARGS; break; }
+        if (sg_slot == 0xFFu || k != sg_slot) { r[0] = KW_ESTATE; break; }
+        if (sg_next != sg_len || sg_len < 8u) { r[0] = KW_ECRC; sg_erase(k); sg_end_session(); break; }
+        if (sg_prog(k, 0, sg_head, 8u)) { r[0] = KW_EFLASH; sg_erase(k); sg_end_session(); break; }
+        if (!slot_valid(k, 0)) { r[0] = KW_ECRC; sg_erase(k); sg_end_session(); break; }   /* (not a song, or a damaged one: the slot is empty) */
+        sg_end_session();
+        slots_scan();
+        toast(TR("MORCEAU RECU !", "SONG IN !", "CANCION RECIBIDA !"));
+        break;
+    }
     default:
         r[0] = KW_EARGS;
         break;
@@ -344,4 +470,6 @@ static void kw_poll(void)                       /* main loop: a session left han
 {
     if (kw_slot != 0xFFu && fm1_ms - kw_ms > 10000u)
         kw_end_session();
+    if (sg_slot != 0xFFu && fm1_ms - kw_ms > 10000u)
+        sg_end_session();                       /* (a cut upload: the slot stays without its first 8 bytes, so empty) */
 }
