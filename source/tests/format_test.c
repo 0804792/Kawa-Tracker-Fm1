@@ -254,6 +254,31 @@ int main(void)
               prj.snd[4].engine == E_DIGI && prj.snd[4].p[P_KIT] == 5, "9: the DIGIDRUM copy did not come back");
         printf("9. a format-10 project has no DIGIDRUM copies; a DIGIDRUM copy comes back: %s\n", fails ? "NO" : "ok");
     }
+    /* 10. a project of format 11 (before PD's second line and envelopes): they start at the defaults, the five envelopes the track's ADSR; the new values come back */
+    {
+        uint8_t *fl = host_flash[2];
+        uint32_t body = prj_body(11u), off, c = 0xFFFFFFFFu, h11 = 11u;
+        prj_new();
+        prj.snd[2].engine = E_PD; prj.snd[2].p[P_ATT] = 3; prj.snd[2].p[P_DEC] = 7; prj.snd[2].p[P_SUS] = 5; prj.snd[2].p[P_REL] = 9;
+        prj.pdx[2][X_INT] = 12; prj.pdx[2][X_MODE] = 1;      /* (junk where a format-11 slot has its CRC) */
+        CHECK(prj_save(2) == 0, "10: the save failed");
+        memcpy(fl + 4, &h11, 4);
+        for (off = 0; off < body; off += 256u) {
+            uint32_t n = body - off < 256u ? body - off : 256u;
+            c = crc_step(c, fl + off, n);
+        }
+        c = ~c;
+        memcpy(fl + body, &c, 4);
+        CHECK(slot_valid(2, 0) == 11, "10: not seen as format 11 (%d)", slot_valid(2, 0));
+        prj_new();
+        CHECK(prj_load(2) == 0, "10: refused");
+        CHECK(prj.version == PRJ_VERSION && prj.pdx[2][X_INT] == 0 && prj.pdx[2][X_MODE] == 0 && prj.pdx[2][X_LV2] == 15, "10: line 2 does not start at its defaults");
+        CHECK(prj.pdx[2][X_DCW1] == 3 && prj.pdx[2][X_DCW1 + 1] == 7 && prj.pdx[2][X_DCW1 + 2] == 5 && prj.pdx[2][X_DCA2 + 3] == 9, "10: the envelopes are not the track's ADSR");
+        prj.pdx[2][X_INT] = -7; prj.pdx[2][X_MODE] = 2; prj.pdx[2][X_AMT] = 11; prj.pdx[2][X_EDCW2] = -4;
+        CHECK(prj_save(2) == 0 && (prj_new(), prj_load(2) == 0), "10: the round trip failed");
+        CHECK(prj.pdx[2][X_INT] == -7 && prj.pdx[2][X_MODE] == 2 && prj.pdx[2][X_AMT] == 11 && prj.pdx[2][X_EDCW2] == -4, "10: PD's new values did not come back");
+        printf("10. a format-11 project: PD's new values at their defaults; a format-12 PD comes back: %s\n", fails ? "NO" : "ok");
+    }
     printf("sizes: cell %u B, pattern %u B, project %u B of a %u B slot\n", (unsigned)sizeof(cell_t),
            (unsigned)sizeof(pat_t), (unsigned)sizeof(project_t), SLOT_SIZE);
     if (fails) { printf("format_test: %d failures\n", fails); return 1; }

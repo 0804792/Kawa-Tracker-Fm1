@@ -66,12 +66,19 @@ static const uint16_t PAGE_COL[PG_N] = {RGB(169, 139, 255), RGB(255, 96, 146), R
 
 /* ---- the 24 parameters of a track: SOUND 1, SOUND 2 (the engine's), ENVELOPE, MIX, EFFECT, LFO */
 #define NPARAM 28u
+#define NPDX 28u                                /* PD's own parameters (the song keeps them apart: prj.pdx), knobs 28.. of its pages */
+#define NPARAM_ALL (NPARAM + NPDX)
 enum { P_S0, P_S1, P_S2, P_S3, P_S4, P_S5, P_S6, P_S7, P_ATT, P_DEC, P_SUS, P_REL, P_VOL, P_PAN, P_ECHO, P_VERB,
        P_FXT, P_FXA, P_FXB, P_FXM, P_LFOD, P_LFOR, P_LFOA, P_LFOW, P_MENVA, P_MVELA, P_MENVP, P_MLFRT };
 /* SOUND for PULSE / WAVE / NOISE */
 enum { P_SHAPE = 0, P_SWEEP, P_VIB, P_TON, P_CRUSH, P_DETUNE, P_ARPV, P_GLIDE };
 /* the PD engine (a phase-distortion voice, as the CZ): SOUND 1 and 2 take the same eight places, so everything that is the same for the tonal engines stays */
 enum { P_DCW = P_SWEEP, P_EDCW = P_TON, P_EDCA = P_CRUSH, P_WAVE2 = P_ARPV };   /* DCW (the tone), ENV>DCW, ENV>DCA (how far the envelope shapes the level), the second line's wave */
+/* PD's own parameters, X_... (knob index NPARAM + X_...): LINE 2 (interval, level, ring or noise mod, its amount), then an ADSR each for DCW 1,
+ * DCO 1 (pitch), DCW 2, DCO 2, DCA 2 (line 2's level), then how far line 2's envelopes go, and line 2's DCW offset. DCA 1 is the ENVELOPE page */
+enum { X_INT, X_LV2, X_MODE, X_AMT, X_DCW1, X_DCO1 = X_DCW1 + 4, X_DCW2 = X_DCO1 + 4, X_DCO2 = X_DCW2 + 4, X_DCA2 = X_DCO2 + 4,
+       X_EDCW2 = X_DCA2 + 4, X_EDCO2, X_EDCA2, X_OFS2 };
+#define PDXK(n) (NPARAM + (n))
 #define IS_OSC(e) ((e) <= E_NOISE || (e) == E_PD)    /* the engines that make a note from an oscillator (a glide, a sweep, a detune) */
 /* FM */
 enum { P_FMPAT = 0, P_FMALG, P_FMRAT, P_FMFB, P_FMBRI, P_FMMEG, P_FMDET, P_FMVIB };
@@ -97,6 +104,7 @@ static const char *const L_PDW[] = {"SCIE", "CARRE", "IMPUL", "DBL SIN", "S-IMPU
 static const char *const L_PDW2[] = {"NON", "SCIE", "CARRE", "IMPUL", "DBL SIN", "S-IMPUL", "R1 SCIE", "R2 TRI", "R3 TRAP",
                                      "OFF", "SAW", "SQUARE", "PULSE", "DBL SINE", "S-PULSE", "R1 SAW", "R2 TRI", "R3 TRAP",
                                      "NO", "SIERRA", "CUADRADA", "PULSO", "DBL SENO", "S-PULSO", "R1 SIERRA", "R2 TRI", "R3 TRAP"};   /* (the second line: off, or one of them) */
+static const char *const L_PDM[] = {"NON", "ANNEAU", "BRUIT", "OFF", "RING", "NOISE", "NO", "ANILLO", "RUIDO"};   /* PD: LINE 2's mod: off, ring (line 1 x line 2), noise (on line 1's phase) */
 static const char *const L_LFODP[] = {"AUCUN", "HAUTEUR", "VOLUME", "EFFET A", "PANO", "DCW",
                                       "NONE", "PITCH", "VOLUME", "EFFECT A", "PAN", "DCW",
                                       "NADA", "ALTURA", "VOLUMEN", "EFECTO A", "PANEO", "DCW"};   /* (PD: the LFO's SHAPE target is the DCW) */
@@ -167,8 +175,16 @@ static const char *const L_LFOW[] = {"SINUS", "TRIANGLE", "CARRE", "SCIE", "HASA
                 {PDN("ENV>DCW", "ENV>DCW", "ENV>DCW"), -15, 15, K_SIGN, 0}, {PDN("ENV>DCA", "ENV>DCA", "ENV>DCA"), 0, 15, K_NUM, 0}, \
                 {PDN("DESACC", "DETUNE", "DESAFIN"), 0, 15, K_NUM, 0}, {PDN("ONDE 2", "WAVE 2", "ONDA 2"), 0, 8, K_LIST, L_PDW2}, \
                 {PDN("GLISSE", "GLIDE", "GLISA"), 0, 15, K_NUM, 0}
+/* PD's own knobs (pages LINE 2, the five envelopes, ENV>LINE 2): the first four after the ordinary 28 */
+#define PD_XENV(n) {PDN("ATTAQUE", "ATTACK", "ATAQUE"), 0, 15, K_MS, 0}, {PDN("DECLIN", "DECAY", "CAIDA"), 0, 15, K_MS, 0}, \
+                   {PDN("TENUE", "SUSTAIN", "SOSTEN"), 0, 15, K_NUM, 0}, {PDN("RELACHE", "RELEASE", "SUELTA"), 0, 15, K_MS, 0}
+#define PD_X {PDN("INTERV", "INTERV", "INTERV"), -24, 24, K_SIGN, 0}, {PDN("NIVEAU 2", "LEVEL 2", "NIVEL 2"), 0, 15, K_NUM, 0}, \
+             {PDN("MOD", "MOD", "MOD"), 0, 2, K_LIST, L_PDM}, {PDN("DOSE", "AMOUNT", "CANTID"), 0, 15, K_NUM, 0}, \
+             PD_XENV(0), PD_XENV(1), PD_XENV(2), PD_XENV(3), PD_XENV(4), \
+             {PDN("E>DCW2", "E>DCW2", "E>DCW2"), -15, 15, K_SIGN, 0}, {PDN("E>DCO2", "E>DCO2", "E>DCO2"), -12, 12, K_SIGN, 0}, \
+             {PDN("E>DCA2", "E>DCA2", "E>DCA2"), 0, 15, K_NUM, 0}, {PDN("DCW2 +-", "DCW2 +-", "DCW2 +-"), -15, 15, K_SIGN, 0}
 #define PD_SHAPE PDN("FORME", "SHAPE", "FORMA")
-static const pdesc_t PDESC[E_N][NPARAM] = {
+static const pdesc_t PDESC[E_N][NPARAM_ALL] = {
     {{PD_SHAPE, 0, 4, K_LIST, L_DUTY}, PD_TONAL_REST, PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
     {{PD_SHAPE, 0, 7, K_LIST, L_WAVE}, PD_TONAL_REST, PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
     {{PD_SHAPE, 0, 1, K_LIST, L_NOISE}, PD_TONAL_REST, PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
@@ -195,21 +211,23 @@ static const pdesc_t PDESC[E_N][NPARAM] = {
      {PDN("ECRASE", "CRUSH", "TRITURA"), 0, 7, K_NUM, 0}, {PDN("TON", "TONE", "TONO"), 0, 15, K_NUM, 0}, PD_NONE, PD_NONE,
      PD_ENV, PD_MIX, PD_FX, PD_LFO, PD_MOD},
     /* PD: phase distortion, as the CZ's: two lines (WAVE 1 and 2), one DCW (the tone) shaped by the envelope and the LFO, and DCA (the level) */
-    {{PDN("ONDE 1", "WAVE 1", "ONDA 1"), 0, 7, K_LIST, L_PDW}, PD_REST, PD_ENV, PD_MIX, PD_FX, PD_LFO_PD, PD_MOD},
+    {{PDN("ONDE 1", "WAVE 1", "ONDA 1"), 0, 7, K_LIST, L_PDW}, PD_REST, PD_ENV, PD_MIX, PD_FX, PD_LFO_PD, PD_MOD, PD_X},
 };
 /* the pages of the SOUND page (EDIT again: the next one); the FM track has two more: its operators; a SAMPLE
  * track one: its sample's edit. Every track has its TABLE last */
-enum { SP_SON1, SP_SON2, SP_OP, SP_OPENV, SP_SMP, SP_FX, SP_LFO, SP_MOD, SP_TABLE, SP_CHOP, SP_KEYS, SP_KEYS2, SP_POLY, SP_N };
-static const uint8_t SP_FIRST[SP_N] = {P_S0, P_S4, 0, 0, 0, P_FXT, P_LFOD, P_MENVA, 0, 0, 0, 0, 0};
+enum { SP_SON1, SP_SON2, SP_OP, SP_OPENV, SP_SMP, SP_FX, SP_LFO, SP_MOD, SP_TABLE, SP_CHOP, SP_KEYS, SP_KEYS2, SP_POLY, SP_L2, SP_DCW1, SP_DCO1, SP_DCW2, SP_DCO2, SP_DCA2, SP_AMT, SP_N };
+static const uint8_t SP_FIRST[SP_N] = {P_S0, P_S4, 0, 0, 0, P_FXT, P_LFOD, P_MENVA, 0, 0, 0, 0, 0,
+                                       PDXK(X_INT), PDXK(X_DCW1), PDXK(X_DCO1), PDXK(X_DCW2), PDXK(X_DCO2), PDXK(X_DCA2), PDXK(X_EDCW2)};
 static const char *const SP_NAMES[LANG_N][SP_N] = {
-    {"SON", "SON 2", "OPERATEUR", "ENV OPERAT", "SAMPLE", "EFFET", "LFO", "MODULATION", "TABLE", "DECOUPE", "TOUCHES", "TOUCHES 2", "POLY"},
-    {"SOUND", "SOUND 2", "OPERATOR", "OP ENVELOPE", "SAMPLE EDIT", "EFFECT", "LFO", "MODULATION", "TABLE", "CHOP", "KEYS", "KEYS 2", "POLY"},
-    {"SONIDO", "SONIDO 2", "OPERADOR", "ENV OPERAD", "EDITAR SAMPLE", "EFECTO", "LFO", "MODULACION", "TABLA", "CORTE", "TECLAS", "TECLAS 2", "POLY"}};
+    {"SON", "SON 2", "OPERATEUR", "ENV OPERAT", "SAMPLE", "EFFET", "LFO", "MODULATION", "TABLE", "DECOUPE", "TOUCHES", "TOUCHES 2", "POLY", "LIGNE 2", "ENV DCW 1", "ENV DCO 1", "ENV DCW 2", "ENV DCO 2", "ENV DCA 2", "ENV>LIGNE 2"},
+    {"SOUND", "SOUND 2", "OPERATOR", "OP ENVELOPE", "SAMPLE EDIT", "EFFECT", "LFO", "MODULATION", "TABLE", "CHOP", "KEYS", "KEYS 2", "POLY", "LINE 2", "DCW 1 ENV", "DCO 1 ENV", "DCW 2 ENV", "DCO 2 ENV", "DCA 2 ENV", "ENV>LINE 2"},
+    {"SONIDO", "SONIDO 2", "OPERADOR", "ENV OPERAD", "EDITAR SAMPLE", "EFECTO", "LFO", "MODULACION", "TABLA", "CORTE", "TECLAS", "TECLAS 2", "POLY", "LINEA 2", "ENV DCW 1", "ENV DCO 1", "ENV DCW 2", "ENV DCO 2", "ENV DCA 2", "ENV>LINEA 2"}};
 static const uint8_t SP_LIST_FM[8] = {SP_SON1, SP_SON2, SP_OP, SP_OPENV, SP_FX, SP_LFO, SP_MOD, SP_TABLE};
 static const uint8_t SP_LIST_SMP[7] = {SP_SON1, SP_SON2, SP_SMP, SP_FX, SP_LFO, SP_MOD, SP_TABLE};
 static const uint8_t SP_LIST_SLI[7] = {SP_SON1, SP_SON2, SP_CHOP, SP_FX, SP_LFO, SP_MOD, SP_TABLE};
 static const uint8_t SP_LIST[6] = {SP_SON1, SP_SON2, SP_FX, SP_LFO, SP_MOD, SP_TABLE};
 static const uint8_t SP_LIST_POLY[7] = {SP_SON1, SP_SON2, SP_POLY, SP_FX, SP_LFO, SP_MOD, SP_TABLE};   /* PULSE and WAVE */
+static const uint8_t SP_LIST_PD[14] = {SP_SON1, SP_SON2, SP_L2, SP_DCW1, SP_DCO1, SP_DCW2, SP_DCO2, SP_DCA2, SP_AMT, SP_POLY, SP_FX, SP_LFO, SP_MOD, SP_TABLE};   /* PD */
 static const uint8_t SP_LIST_KIT[8] = {SP_SON1, SP_SON2, SP_KEYS, SP_KEYS2, SP_FX, SP_LFO, SP_MOD, SP_TABLE};
 /* an FM operator's knobs (OPERATOR, OP ENV): what they change in the patch is in kawa_edit.c (op_get, op_set) */
 enum { OPK_LEVEL, OPK_RATIO, OPK_FINE, OPK_DET, OPK_ATT, OPK_DEC, OPK_SUS, OPK_REL, OPK_N };
@@ -287,24 +305,52 @@ static const preset_t PRESETS[] = {
     {{"MON SAMPLE 15", "MY SAMPLE 15", "MI SAMPLE 15"}, E_SAMPLE, {14, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
     {{"MON SAMPLE 16", "MY SAMPLE 16", "MI SAMPLE 16"}, E_SAMPLE, {15, 1, 0, 0, 11, 0, 0, 15}, {0, 15, 15, 3}},
     {{"DIGIDRUM", "DIGIDRUM", "DIGIDRUM"}, E_DIGI, {0, 0, 0, 0, 0, 15, 0, 0}, {0, 15, 15, 15}},
-    /* PD (the CZ's way): WAVE 1, DCW, VIBRATO, ENV>DCW, ENV>DCA, DETUNE, WAVE 2 (0 off), GLIDE | A D S R. Each is an approximation of a classic CZ sound */
+    /* PD (the CZ's way): WAVE 1, DCW, VIBRATO, ENV>DCW, ENV>DCA, DETUNE, WAVE 2 (0 off), GLIDE | A D S R. Each is an approximation of a classic CZ sound;
+     * their own parameters (line 2, the five envelopes) are PD_XP below, in the same order */
     {{"CZ CUIVRES", "CZ BRASS", "CZ METALES"}, E_PD, {0, 4, 2, 9, 15, 3, 1, 0}, {2, 8, 12, 6}},
     {{"CZ CORDES", "CZ STRINGS", "CZ CUERDAS"}, E_PD, {0, 6, 3, 3, 15, 6, 1, 0}, {9, 9, 12, 10}},
-    {{"CZ BASSE", "CZ BASS", "CZ BAJO"}, E_PD, {1, 3, 0, 10, 15, 0, 0, 0}, {0, 7, 6, 3}},
+    {{"CZ BASSE", "CZ BASS", "CZ BAJO"}, E_PD, {1, 3, 0, 10, 15, 0, 2, 0}, {0, 7, 6, 3}},
     {{"CZ PIANO EL", "CZ E.PIANO", "CZ PIANO EL"}, E_PD, {3, 5, 0, 8, 15, 2, 4, 0}, {0, 9, 3, 5}},
     {{"CZ ORGUE", "CZ ORGAN", "CZ ORGANO"}, E_PD, {3, 9, 0, 0, 15, 3, 4, 0}, {1, 9, 15, 4}},
     {{"CZ FLUTE", "CZ FLUTE", "CZ FLAUTA"}, E_PD, {0, 1, 4, 2, 15, 0, 0, 0}, {4, 8, 13, 7}},
-    {{"CZ PIZZ", "CZ PLUCK", "CZ PUNTEO"}, E_PD, {4, 8, 0, 12, 15, 0, 0, 0}, {0, 6, 0, 4}},
+    {{"CZ PIZZ", "CZ PLUCK", "CZ PUNTEO"}, E_PD, {4, 8, 0, 12, 15, 0, 2, 0}, {0, 6, 0, 4}},
     {{"CZ CLOCHE", "CZ BELL", "CZ CAMPANA"}, E_PD, {5, 9, 0, 6, 15, 7, 7, 0}, {0, 12, 0, 10}},
     {{"CZ CLAVIER", "CZ CLAV", "CZ CLAVE"}, E_PD, {2, 10, 0, 8, 15, 0, 0, 0}, {0, 5, 0, 3}},
     {{"CZ LEAD", "CZ LEAD", "CZ LEAD"}, E_PD, {0, 9, 3, 4, 15, 5, 1, 3}, {0, 7, 12, 5}},
     {{"CZ RESO", "CZ RESO", "CZ RESO"}, E_PD, {5, 6, 0, 12, 15, 0, 0, 0}, {0, 8, 6, 5}},
     {{"CZ NAPPE", "CZ PAD", "CZ COLCHON"}, E_PD, {0, 3, 2, 4, 8, 7, 2, 0}, {10, 10, 13, 11}},
     {{"CZ BALAYAGE", "CZ SWEEP", "CZ BARRIDO"}, E_PD, {0, 2, 0, 14, 0, 4, 1, 0}, {11, 9, 15, 9}},
-    {{"CZ VOIX", "CZ VOICE", "CZ VOZ"}, E_PD, {7, 4, 3, 5, 15, 0, 0, 0}, {3, 8, 11, 8}},
+    {{"CZ VOIX", "CZ VOICE", "CZ VOZ"}, E_PD, {7, 4, 3, 5, 15, 0, 7, 0}, {3, 8, 11, 8}},
+    {{"CZ CLOCHE RING", "CZ RING BELL", "CZ CAMPA RING"}, E_PD, {3, 0, 0, 6, 15, 0, 4, 0}, {0, 13, 0, 11}},
+    {{"CZ REESE", "CZ REESE", "CZ REESE"}, E_PD, {0, 5, 0, 3, 15, 2, 1, 0}, {1, 6, 13, 4}},
+    {{"CZ COUP BRUIT", "CZ NOISE HIT", "CZ GOLPE RUIDO"}, E_PD, {1, 1, 0, 4, 15, 0, 0, 0}, {0, 5, 0, 3}},
 };
 #define KIT_DEMO 6                              /* the demo's kit (its first knob): SNES */
 #define NPRESET ((uint8_t)(sizeof(PRESETS) / sizeof(PRESETS[0])))
+/* PD's own parameters for each factory PD sound (the order of the PD rows of PRESETS): INTERVAL, LEVEL 2, MOD, AMOUNT | the ADSRs of DCW 1,
+ * DCO 1, DCW 2, DCO 2, DCA 2 | ENV>DCW2, ENV>DCO2, ENV>DCA2, DCW2 +- | and last, ENV>PIT (the MODULATION page's, DCO 1's depth) */
+#define E4(a, d, s, r) a, d, s, r
+#define XR(i, l2, md, am, w1, o1, w2, o2, a2, e1, e2, e3, of, ep) {i, l2, md, am, w1, o1, w2, o2, a2, e1, e2, e3, of, ep}
+#define NPDP 17u
+static const int8_t PD_XP[NPDP][NPDX + 1u] = {
+    XR(0, 13, 0, 0, E4(5, 9, 10, 6), E4(2, 8, 12, 6), E4(3, 8, 9, 6), E4(2, 8, 12, 6), E4(2, 8, 12, 6), 3, 0, 0, -2, 0),        /* BRASS: the tone opens after the level */
+    XR(0, 15, 0, 0, E4(10, 9, 10, 10), E4(9, 9, 12, 10), E4(12, 9, 9, 11), E4(9, 9, 12, 10), E4(11, 9, 12, 10), 2, 0, 3, 0, 0),   /* STRINGS: line 2 comes in later */
+    XR(-12, 12, 0, 0, E4(0, 6, 2, 3), E4(0, 7, 6, 3), E4(0, 6, 2, 3), E4(0, 7, 6, 3), E4(0, 7, 6, 3), 0, 0, 0, 0, 0),             /* BASS: a square an octave down */
+    XR(12, 8, 0, 0, E4(0, 8, 3, 5), E4(0, 9, 3, 5), E4(0, 5, 0, 4), E4(0, 9, 3, 5), E4(0, 5, 0, 4), 8, 0, 15, 0, 0),             /* E.PIANO: a short bright tine an octave up */
+    XR(12, 10, 0, 0, E4(1, 9, 15, 4), E4(1, 9, 15, 4), E4(1, 9, 15, 4), E4(1, 9, 15, 4), E4(1, 9, 15, 4), 0, 0, 0, 0, 0),         /* ORGAN: an octave up */
+    XR(0, 15, 2, 2, E4(5, 8, 11, 7), E4(4, 8, 13, 7), E4(4, 8, 13, 7), E4(4, 8, 13, 7), E4(4, 8, 13, 7), 0, 0, 0, 0, 0),         /* FLUTE: breath (noise mod) */
+    XR(12, 7, 0, 0, E4(0, 5, 0, 3), E4(0, 6, 0, 4), E4(0, 4, 0, 3), E4(0, 6, 0, 4), E4(0, 4, 0, 3), 6, 0, 15, 0, 0),             /* PLUCK: a short octave on top */
+    XR(7, 15, 1, 12, E4(0, 11, 0, 9), E4(0, 12, 0, 10), E4(0, 9, 0, 9), E4(0, 12, 0, 10), E4(0, 12, 0, 10), 4, 0, 0, 0, 0),       /* BELL: line 1 x line 2, a fifth over (ring mod) */
+    XR(0, 15, 0, 0, E4(0, 4, 0, 3), E4(0, 5, 0, 3), E4(0, 5, 0, 3), E4(0, 5, 0, 3), E4(0, 5, 0, 3), 0, 0, 0, 0, 0),               /* CLAV */
+    XR(0, 12, 0, 0, E4(0, 9, 10, 5), E4(0, 5, 0, 5), E4(0, 7, 12, 5), E4(0, 7, 12, 5), E4(0, 7, 12, 5), 0, 0, 0, 0, 2),           /* LEAD: a small scoop up to the pitch */
+    XR(0, 15, 0, 0, E4(0, 8, 6, 5), E4(0, 8, 6, 5), E4(0, 8, 6, 5), E4(0, 8, 6, 5), E4(0, 8, 6, 5), 0, 0, 0, 0, 0),               /* RESO */
+    XR(12, 9, 0, 0, E4(11, 10, 10, 11), E4(10, 10, 13, 11), E4(13, 10, 9, 12), E4(10, 10, 13, 11), E4(12, 10, 13, 11), 3, 0, 6, 0, 0),   /* PAD: an octave, late */
+    XR(0, 15, 0, 0, E4(12, 12, 4, 8), E4(11, 9, 15, 9), E4(13, 13, 4, 9), E4(11, 9, 15, 9), E4(11, 9, 15, 9), -12, 0, 0, 3, 0),     /* SWEEP: the two lines' tones move apart */
+    XR(12, 6, 0, 0, E4(4, 8, 9, 8), E4(3, 8, 11, 8), E4(5, 8, 9, 8), E4(3, 8, 11, 8), E4(6, 8, 11, 8), 0, 0, 4, 0, 0),             /* VOICE: a thin octave, later */
+    XR(8, 15, 1, 15, E4(0, 10, 0, 8), E4(0, 13, 0, 11), E4(0, 10, 0, 8), E4(0, 13, 0, 11), E4(0, 13, 0, 11), 0, 0, 0, 0, 0),       /* RING BELL: two sines, ring, a minor sixth apart */
+    XR(0, 15, 0, 0, E4(3, 12, 8, 5), E4(1, 6, 13, 4), E4(8, 12, 6, 5), E4(1, 6, 13, 4), E4(1, 6, 13, 4), -6, 0, 0, 2, 0),         /* REESE: two saws, the tones moving against each other */
+    XR(0, 15, 2, 15, E4(0, 4, 0, 3), E4(0, 4, 0, 3), E4(0, 4, 0, 3), E4(0, 4, 0, 3), E4(0, 4, 0, 3), 0, 0, 0, 0, 6),              /* NOISE HIT: noise on the phase, a pitch drop */
+};
 /* each track's sound on a new project (an index in PRESETS) */
 static const uint8_t TRK_ENGINE0[NTRK] = {E_PULSE, E_FM, E_WAVE, E_NOISE, E_KIT, E_SAMPLE};   /* a new project: lead, */
 static const int8_t TRK_S0[NTRK] = {1, 0, 0, 0, 0, 0};   /* FM, bass, hats, kit, break (each its engine's sound with this */

@@ -241,6 +241,11 @@ static void param_text(const pdesc_t *d, int32_t v, char *s, int dec)
     } else fmt_u(s, (uint32_t)v, 0);
 }
 /* a parameter's name: the effect's A and B take the name of what they do */
+static int8_t *sp_ptr(uint32_t t, uint32_t k)    /* a knob's value: the sound's, or (PD's own, from NPARAM) the song's block for it */
+{
+    return k < NPARAM ? &prj.snd[t].p[k] : &prj.pdx[t][k - NPARAM];
+}
+#define IS_RATE_K(k) ((k) == P_DEC || (k) == P_REL || ((k) >= PDXK(X_DCW1) && (k) < PDXK(X_EDCW2) && (((k) - PDXK(X_DCW1)) & 1u)))   /* (a decay or a release: shown in time) */
 static const char *param_name(uint32_t t, uint32_t k)
 {
     const int8_t *p = prj.snd[t].p;
@@ -765,9 +770,10 @@ static void draw_fx_curve(int32_t x0, int32_t y0, int32_t w, int32_t h, const in
 }
 
 /* the SOUND page's pages: the FM track has its operators too */
-static uint32_t sp_n(uint32_t t) { return ENG(t) == E_FM || IS_KIT(ENG(t)) ? 8u : IS_SMP(ENG(t)) || POLY_OK(ENG(t)) ? 7u : 6u; }
+static uint32_t sp_n(uint32_t t) { return ENG(t) == E_PD ? 14u : ENG(t) == E_FM || IS_KIT(ENG(t)) ? 8u : IS_SMP(ENG(t)) || POLY_OK(ENG(t)) ? 7u : 6u; }
 static uint32_t sp_at(uint32_t t, uint32_t i)
 {
+    if (ENG(t) == E_PD) return SP_LIST_PD[i % 14u];
     if (ENG(t) == E_FM) return SP_LIST_FM[i % 8u];
     if (IS_KIT(ENG(t))) return SP_LIST_KIT[i % 8u];
     if (ENG(t) == E_SAMPLE) return (note_mode(t) == NM_SLICE ? SP_LIST_SLI : SP_LIST_SMP)[i % 7u];
@@ -786,7 +792,7 @@ static uint32_t sg_list(uint32_t t, uint32_t lfo, uint8_t *l)   /* the group's p
 }
 static void sg_move(int32_t d, int wrap)        /* the next page of the group (SELECT stops at the ends, a button goes round) */
 {
-    uint8_t l[8];
+    uint8_t l[16];
     uint32_t t = trk(), n = sg_list(t, sg_lfo(t, snd_page), l), i, pos = 0;
     int32_t q;
     for (i = 0; i < n; i++)
@@ -1232,6 +1238,78 @@ static void keys_cards(uint32_t t, uint32_t sp)
         hint(i, nm, "", s);
     }
 }
+/* PD's own pages (above the cards): LINE 2 draws both lines, an envelope page its ADSR with what it moves, ENV>LINE 2 three bars */
+static void draw_pdpage(uint32_t t, uint32_t sp, uint16_t col)
+{
+    const int8_t *x = prj.pdx[t], *p = prj.snd[t].p;
+    int32_t i;
+    if (sp == SP_L2) {
+        static const char *const ML[LANG_N][3] = {{"MOD: NON", "MOD: ANNEAU", "MOD: BRUIT"}, {"MOD: OFF", "MOD: RING", "MOD: NOISE"}, {"MOD: NO", "MOD: ANILLO", "MOD: RUIDO"}};
+        pdw_t w1, w2;
+        uint32_t on2 = (uint32_t)clampi(p[P_WAVE2], 0, 8), r = pitch_inc(60 * 256 + x[X_INT] * 256) / (pitch_inc(60 * 256) >> 8);   /* (line 2's speed over line 1's, Q8) */
+        int32_t px, py1 = 0, py2 = 0, mid = 98;
+        pd_build(&w1, (uint32_t)p[P_SHAPE] & 7u, (uint32_t)(p[P_DCW] * 17));
+        if (on2) pd_build(&w2, on2 - 1u, (uint32_t)clampi(p[P_DCW] * 17 + x[X_OFS2] * 17, 0, 255));
+        for (px = 0; px < 120; px++) {
+            uint32_t ph = (uint32_t)px * (0x80000000u / 120u) * 4u;
+            int32_t v1 = mid - pd_eval(&w1, ph) * 30 / 32767;
+            if (px) g_line(12 + px - 1, py1, 12 + px, v1, col);
+            py1 = v1;
+            if (on2) {
+                int32_t v2 = mid - pd_eval(&w2, (uint32_t)(((uint64_t)ph * r) >> 8)) * 30 / 32767 * x[X_LV2] / 15;
+                if (px) g_line(12 + px - 1, py2, 12 + px, v2, C_MID);
+                py2 = v2;
+            }
+        }
+        g_text(150, 62, on2 ? pd_value(&PDESC[E_PD][P_WAVE2], p[P_WAVE2]) : TR("LIGNE 2 NON", "LINE 2 OFF", "LINEA 2 NO"), on2 ? C_TXT : C_FAINT, T_CROP | T_BOLD);
+        g_text(150, 78, ML[lang][clampi(x[X_MODE], 0, 2)], x[X_MODE] ? C_GOLD : C_FAINT, T_CROP);
+        g_text(150, 94, TR("VOIR SON 2", "SEE SOUND 2", "VER SONIDO 2"), C_FAINT, T_CROP);
+    } else if (sp == SP_AMT) {
+        static const char *const NL[LANG_N][4] = {{"ENV > DCW 2", "ENV > DCO 2", "ENV > DCA 2", "DCW 2 +-"}, {"ENV > DCW 2", "ENV > DCO 2", "ENV > DCA 2", "DCW 2 +-"}, {"ENV > DCW 2", "ENV > DCO 2", "ENV > DCA 2", "DCW 2 +-"}};
+        static const uint8_t KK[4] = {X_EDCW2, X_EDCO2, X_EDCA2, X_OFS2}, HI[4] = {15, 12, 15, 15};
+        for (i = 0; i < 4; i++) {
+            int32_t y = 58 + i * 20, v = x[KK[i]];
+            g_text(12, y, NL[lang][i], KNOB_COL[i], T_CROP);
+            g_rect(110, y + 4, 110, 4, C_BG);
+            if (i == 2) {                       /* (0..15: from the left) */
+                g_rect(110, y + 4, v * 110 / 15, 4, KNOB_COL[i]);
+            } else {                            /* (signed: from the middle) */
+                int32_t w = v * 55 / HI[i];
+                g_rect(165, y + 2, 1, 8, C_RULE);
+                if (w > 0) g_rect(165, y + 4, w, 4, KNOB_COL[i]);
+                else if (w < 0) g_rect(165 + w, y + 4, -w, 4, KNOB_COL[i]);
+            }
+        }
+    } else {
+        static const char *const WH[LANG_N][5] = {{"LE TON DE LA LIGNE 1", "LA HAUTEUR DE LA LIGNE 1", "LE TON DE LA LIGNE 2", "LA HAUTEUR DE LA LIGNE 2", "LE NIVEAU DE LA LIGNE 2"},
+                                                   {"LINE 1'S TONE (DCW)", "LINE 1'S PITCH (DCO)", "LINE 2'S TONE (DCW)", "LINE 2'S PITCH (DCO)", "LINE 2'S LEVEL (DCA)"},
+                                                   {"EL TONO DE LA LINEA 1", "LA ALTURA DE LA LINEA 1", "EL TONO DE LA LINEA 2", "LA ALTURA DE LA LINEA 2", "EL NIVEL DE LA LINEA 2"}};
+        uint32_t k = sp - SP_DCW1;
+        const int8_t *q = x + X_DCW1 + k * 4u;
+        int32_t depth = k == 0u ? p[P_EDCW] : k == 1u ? p[P_MENVP] : x[X_EDCW2 + k - 2u];
+        int32_t x0 = 14, y0 = 76, w = 212, h = 44, by = y0 + h, a = q[0] * 4 + 2, d = q[1] * 4 + 2, r = q[3] * 4 + 2, sy = by - q[2] * h / 15, x1 = x0 + a, x2 = x1 + d, x3 = x0 + w - r, py = by, px;
+        char s[24];
+        if (x3 < x2 + 10) x3 = x2 + 10;
+        for (px = x0; px <= x0 + w; px++) {
+            int32_t y;
+            if (px <= x1) y = by - (px - x0) * h / (a ? a : 1);
+            else if (px <= x2) y = y0 + (px - x1) * (sy - y0) / (d ? d : 1);
+            else if (px <= x3) y = sy;
+            else y = sy + (px - x3) * (by - sy) / (r ? r : 1);
+            y = clampi(y, y0, by);
+            g_line(px - 1, py, px, y, col);
+            g_line(px - 1, py - 1, px, y - 1, col);
+            py = y;
+        }
+        g_rect(x0, by, w + 1, 1, C_RULE);
+        g_text(12, 126, WH[lang][k], C_TXT, T_CROP | T_BOLD);
+        s[0] = 0;
+        str_cat(s, TR("PROFONDEUR ", "DEPTH ", "PROFUND "));
+        { char dv[8]; dv[0] = 0; fmt_s(dv, depth); str_cat(s, dv); }
+        str_cat(s, k == 0u ? TR("  (SON 2)", "  (SOUND 2)", "  (SONIDO 2)") : k == 1u ? TR("  (MODULATION)", "  (MODULATION)", "  (MODULACION)") : TR("  (ENV>LIGNE 2)", "  (ENV>LINE 2)", "  (ENV>LINEA 2)"));
+        g_text(12, 58, s, C_MID, T_CROP);
+    }
+}
 static void draw_sound(void)
 {
     uint32_t t = trk(), e = ENG(t), i, sp = sp_at(t, snd_page), first = SP_FIRST[sp];
@@ -1273,7 +1351,7 @@ static void draw_sound(void)
                 g_text(x + 9, 41, E3[lang][i], on ? C_INK : off ? C_RULE : C_TXT, T_CROP | (on ? T_BOLD : 0));
             }
         } else {                                /* the page's name, and where it is among them: EDIT goes round */
-            uint8_t gl[8];
+            uint8_t gl[16];
             uint32_t n = sg_list(t, sg_lfo(t, snd_page), gl);
             int32_t w = g_text_w(SP_NAMES[lang][sp]) + 10;
             g_rrect(4, 41, w, 14, col);
@@ -1361,6 +1439,8 @@ static void draw_sound(void)
             }
             if (p[P_FXT] == FXT_OFF && (p[P_MENVA] || p[P_MVELA]))
                 g_text(12, 130, TR("(CHOISIS UN EFFET: EDIT)", "(PICK AN EFFECT: EDIT)", "(ELIGE UN EFECTO: EDIT)"), C_REC, T_CROP);
+        } else if (e == E_PD && sp >= SP_L2) {
+            draw_pdpage(t, sp, col);
         } else if (e == E_PD) {
             pdw_t pw;
             int32_t x, py = 0, mid = 60 + 38;
@@ -1451,12 +1531,12 @@ static void draw_sound(void)
     for (i = 0; i < 4u; i++) {                  /* the four knob cards, each in its knob's colour */
         uint32_t k = first + i;
         const pdesc_t *d = &PDESC[e][k];
-        int32_t x = 1 + (int32_t)i * 60, v = p[k], num = v - d->lo, den = d->hi - d->lo;
+        int32_t x = 1 + (int32_t)i * 60, v = *sp_ptr(t, k), num = v - d->lo, den = d->hi - d->lo;
         if (k == P_FXA) { num = fxa_q3(v, p[P_FXT]); den = 120; }   /* (a filter's cutoff in eighths) */
-        if (!g_vis(144, 80)) { if (d->name[0]) { if (k == P_FXA) { s[0] = 0; fmt_q3(s, num); } else param_text(d, v, s, k == P_DEC || k == P_REL); hint(i, param_name(t, k), "", s); } else hint_none(i); continue; }
+        if (!g_vis(144, 80)) { if (d->name[0]) { if (k == P_FXA) { s[0] = 0; fmt_q3(s, num); } else param_text(d, v, s, IS_RATE_K(k)); hint(i, param_name(t, k), "", s); } else hint_none(i); continue; }
         g_rect(x - 1, 144, 60, 80, C_BG);
         if (!d->name[0]) { card(i, x, 146, 76, "", "", 0, 0); hint_none(i); continue; }
-        if (k == P_FXA) { s[0] = 0; fmt_q3(s, num); } else param_text(d, v, s, k == P_DEC || k == P_REL);
+        if (k == P_FXA) { s[0] = 0; fmt_q3(s, num); } else param_text(d, v, s, IS_RATE_K(k));
         s[8] = 0;
         card(i, x, 146, 76, param_name(t, k), s, num, den);
         hint(i, param_name(t, k), "", s);
@@ -2812,12 +2892,12 @@ static void param_turn(uint32_t t, uint32_t k, int32_t d)
     const pdesc_t *pd = &PDESC[ENG(t)][k];
     int32_t nv;
     if (!pd->name[0]) return;
-    nv = clampi(prj.snd[t].p[k] + d, pd->lo, pd->hi);
-    if (nv == prj.snd[t].p[k]) return;
+    nv = clampi(*sp_ptr(t, k) + d, pd->lo, pd->hi);
+    if (nv == *sp_ptr(t, k)) return;
     undo_push_snd(t, 1);
     if (k == P_KIT && IS_KIT(ENG(t)) && nv >= (int32_t)kit_first(ENG(t)) && !kit_x(ENG(t), (uint32_t)nv))   /* a copy not made yet: a copy of the kit it came from */
         kit_make(ENG(t), (uint32_t)nv - kit_first(ENG(t)), (uint32_t)prj.snd[t].p[k]);
-    prj.snd[t].p[k] = (int8_t)nv;
+    *sp_ptr(t, k) = (int8_t)nv;
     if (k <= P_S7) sound_build(t);
     if (k == P_SRC && ENG(t) == E_SAMPLE && nv < (int32_t)NUSR && usr_data[nv] && USR_MODE(nv))   /* a sound sent for chopping or for notes: the track's MODE follows */
         prj.snd[t].p[P_SMODE] = (int8_t)(USR_MODE(nv) == 1u ? 0 : 1);
@@ -3363,7 +3443,7 @@ static void tools_run(uint32_t k)
 
 static void sound_button(uint32_t lfo)          /* EDIT (0) or LFO (1): open its pages, or go round them */
 {
-    uint8_t l[8];
+    uint8_t l[16];
     if (page == PG_HELP) page = help_pg;
     if (page == PG_SOUND && sg_lfo(trk(), snd_page) == lfo) { sg_move(1, 1); return; }
     set_page(PG_SOUND);

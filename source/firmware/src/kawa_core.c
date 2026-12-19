@@ -55,7 +55,7 @@ typedef struct {
 #define SND_LOOP(t) ((prj.snd[t].pad >> 2) & 3u)
 #define SND_POLY(t) (1u + ((prj.snd[t].pad >> 4) & 3u))   /* PULSE, WAVE: the notes held at once, 1..4 (bits 4-5 of the sound's spare byte; a sample's bits 0-3 are another use) */
 #define SND_GATE(t) ((prj.snd[t].pad & 15u) > 12u ? 0u : (prj.snd[t].pad & 15u))   /* PULSE, WAVE: the default note length, an index into GATE_Q (bits 0-3 of the spare byte: 0 OFF) */
-#define POLY_OK(e) ((e) == E_PULSE || (e) == E_WAVE)
+#define POLY_OK(e) ((e) == E_PULSE || (e) == E_WAVE || (e) == E_PD)
 static uint32_t sed_n(const sedit_t *e) { return e->pad >= 1u && e->pad < 16u ? e->pad : 16u; }
 /* the groove (M8's): the ticks of each row in turn (6 a straight 16th), in place of the swing when on */
 typedef struct {
@@ -63,7 +63,7 @@ typedef struct {
     uint8_t len, on, pad[2];                    /* len 1..16 */
 } groove_t;
 #define PRJ_MAGIC 0x4157414Bu                   /* "KAWA" */
-#define PRJ_VERSION 11u
+#define PRJ_VERSION 12u
 typedef struct {
     uint32_t magic, version;
     char name[16];
@@ -82,6 +82,7 @@ typedef struct {
     groove_t grv;
     kitx_t ckit[NCK];                           /* (format 10) the song's own kits: copies of a factory kit with a mix a key */
     kitx_t dkit[NCK];                           /* (format 11) the same for DIGIDRUM: copies of its kit */
+    int8_t pdx[NTRK][NPDX];                     /* (format 12) PD's own parameters, per track (X_...: line 2, its five envelopes) */
     uint32_t crc;
 } project_t;
 

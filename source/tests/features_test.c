@@ -5,6 +5,7 @@
 #define main kawa_host_main
 #include "../firmware/src/kawa.c"
 #undef main
+#include <math.h>
 
 #define BLK 256u
 static int32_t out[2u * BLK];
@@ -38,6 +39,31 @@ static meas_t meas(uint32_t nb)
     }
     return m;
 }
+
+
+/* a block run captured, and the power of one tone in it (Goertzel, a Hann window): for the tests that ask which pitches sound */
+static double capbuf[256 * 96];
+static uint32_t capblk(uint32_t nb)
+{
+    uint32_t b, i, n = 0;
+    for (b = 0; b < nb && n + BLK <= sizeof capbuf / sizeof capbuf[0]; b++) {
+        block();
+        for (i = 0; i < BLK; i++) capbuf[n++] = out[2u * i];
+    }
+    return n;
+}
+static double tone(uint32_t n, double hz)
+{
+    double w = 2.0 * 3.14159265358979 * hz / 44100.0, c = 2.0 * cos(w), s1 = 0, s2 = 0;
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        double h = 0.5 - 0.5 * cos(2.0 * 3.14159265358979 * (double)i / (double)n), s = capbuf[i] * h + c * s1 - s2;
+        s2 = s1;
+        s1 = s;
+    }
+    return (s1 * s1 + s2 * s2 - c * s1 * s2) / ((double)n * (double)n);
+}
+static double hz_of(double note) { return 440.0 * pow(2.0, (note - 69.0) / 12.0); }
 
 static uint32_t rows_seen[64], nrows;
 static void play_rows(uint32_t n)               /* plays until n rows have started, noting each */
@@ -1100,14 +1126,15 @@ int main(void)
             prj.snd[t3].p[P_SHAPE] = 0; prj.snd[t3].p[P_DCW] = 8; prj.snd[t3].p[P_VIB] = 0; prj.snd[t3].p[P_EDCW] = 0; prj.snd[t3].p[P_EDCA] = 15; \
             prj.snd[t3].p[P_DETUNE] = 0; prj.snd[t3].p[P_WAVE2] = 0; prj.snd[t3].p[P_GLIDE] = 0; \
             prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_DEC] = 0; prj.snd[t3].p[P_SUS] = 15; prj.snd[t3].p[P_REL] = 6; \
-            prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_VERB] = 0; prj.snd[t3].p[P_ECHO] = 0; prj.snd[t3].p[P_FXT] = FXT_OFF; prj.snd[t3].p[P_LFOD] = 0; prj.snd[t3].p[P_LFOA] = 0; } while (0)
+            prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_VERB] = 0; prj.snd[t3].p[P_ECHO] = 0; prj.snd[t3].p[P_FXT] = FXT_OFF; prj.snd[t3].p[P_LFOD] = 0; prj.snd[t3].p[P_LFOA] = 0; \
+            prj.snd[t3].p[P_MENVP] = 0; prj.snd[t3].pad = 0; pdx_defaults(t3); } while (0)
         /* the factory sounds */
         for (n = 0, k = 0; k < NPRESET; k++) n += PRESETS[k].engine == E_PD;
         CHECK(n >= 12u && PRESETS[preset_first(E_PD)].engine == E_PD, "17. %u PD sounds (want 12 or more)", n);
         PDSETUP();
         sound_preset(t3, preset_first(E_PD));
         CHECK(prj.snd[t3].engine == E_PD && prj.snd[t3].p[P_DCW] > 0, "17. a PD sound loads: engine %u DCW %d", prj.snd[t3].engine, prj.snd[t3].p[P_DCW]);
-        CHECK(sp_n(t3) == 6u, "17. PD has %u pages (want 6)", sp_n(t3));
+        CHECK(sp_n(t3) == 14u, "17. PD has %u pages (want 14)", sp_n(t3));
         /* each wave sounds, and each is another one */
         for (w = 0; w < 8u; w++) {
             PDSETUP();
@@ -1140,6 +1167,7 @@ int main(void)
             PDSETUP();
             prj.snd[t3].p[P_SHAPE] = 0; prj.snd[t3].p[P_DCW] = k ? 15 : 1; prj.snd[t3].p[P_EDCW] = (int8_t)(k ? -14 : 14);
             prj.snd[t3].p[P_DEC] = 10; prj.snd[t3].p[P_SUS] = 2; prj.snd[t3].p[P_EDCA] = 0;   /* (the level holds, only the DCW follows the envelope) */
+            pdx_env_from_main(t3);   /* (DCW 1's own envelope: the same one) */
             ev_push(EV_ON, t3, 48, 15, 0, 0);
             m0 = meas(3);
             for (n = 0; n < 150u; n++) block();
@@ -1194,6 +1222,195 @@ int main(void)
         CHECK(!strcmp(ENGINE_NAMES[1][E_PD], "PD"), "17. the engine's name");
         #undef PDSETUP
         printf("17. PD: eight waves, the DCW, ENV>DCW, ENV>DCA, the LFO, a second line: %s\n", fails ? "NO" : "ok");
+    }
+    /* 18. PD, the other half of the CZ: line 2's interval and level, an ADSR for each of DCW 1, DCO 1, DCW 2, DCO 2 and DCA 2, ring and noise mod, POLY and CHD */
+    {
+        uint32_t t3 = 3u, n, k, b;
+        double f0, a, c;
+        meas_t m0, m1;
+        #define PD2() do { fresh(); prj.snd[t3].engine = E_PD; \
+            prj.snd[t3].p[P_SHAPE] = 0; prj.snd[t3].p[P_DCW] = 0; prj.snd[t3].p[P_VIB] = 0; prj.snd[t3].p[P_EDCW] = 0; prj.snd[t3].p[P_EDCA] = 15; \
+            prj.snd[t3].p[P_DETUNE] = 0; prj.snd[t3].p[P_WAVE2] = 1; prj.snd[t3].p[P_GLIDE] = 0; prj.snd[t3].p[P_MENVP] = 0; prj.snd[t3].pad = 0; \
+            prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_DEC] = 0; prj.snd[t3].p[P_SUS] = 15; prj.snd[t3].p[P_REL] = 6; \
+            prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_VERB] = 0; prj.snd[t3].p[P_ECHO] = 0; prj.snd[t3].p[P_FXT] = FXT_OFF; prj.snd[t3].p[P_LFOD] = 0; prj.snd[t3].p[P_LFOA] = 0; \
+            pdx_defaults(t3); } while (0)
+        #define PDADSR(base, a_, d_, s_, r_) do { prj.pdx[t3][base] = (int8_t)(a_); prj.pdx[t3][(base) + 1] = (int8_t)(d_); prj.pdx[t3][(base) + 2] = (int8_t)(s_); prj.pdx[t3][(base) + 3] = (int8_t)(r_); } while (0)
+        /* the pages: every knob of them has a name, a range and a place to live */
+        for (k = SP_L2; k <= SP_AMT; k++)
+            for (n = 0; n < 4u; n++)
+                CHECK(PDESC[E_PD][SP_FIRST[k] + n].name[0] && PDESC[E_PD][SP_FIRST[k] + n].hi > PDESC[E_PD][SP_FIRST[k] + n].lo, "18. page %u knob %u has no descriptor", k, n);
+        CHECK(NPARAM + NPDX == 56u && sizeof(project_t) <= SLOT_SIZE, "18. the song: %u bytes of %u", (unsigned)sizeof(project_t), (unsigned)SLOT_SIZE);
+        /* INTERVAL: line 2 an octave up sounds at twice the pitch, an octave down at half; at 0 it is on the pitch of line 1 */
+        f0 = hz_of(60);
+        for (k = 0; k < 3u; k++) {
+            PD2();
+            prj.pdx[t3][X_INT] = (int8_t)(k == 0u ? 0 : k == 1u ? 12 : -12);
+            ev_push(EV_ON, t3, 60, 15, 0, 0);
+            meas(6);
+            n = capblk(40);
+            a = tone(n, f0);
+            c = tone(n, k == 2u ? f0 / 2.0 : f0 * 2.0);
+            if (k == 0u) CHECK(c < a * 0.02, "18. INTERVAL 0: something sounds an octave up (%g against %g)", c, a);
+            else CHECK(c > a * 0.3, "18. INTERVAL %d: the second line is not there (%g against %g)", k == 1u ? 12 : -12, c, a);
+        }
+        /* LEVEL 2: 0 is silent, 15 full, in between in between */
+        {
+            double pw[3];
+            static const int8_t LV[3] = {0, 7, 15};
+            for (k = 0; k < 3u; k++) {
+                PD2();
+                prj.pdx[t3][X_INT] = 12; prj.pdx[t3][X_LV2] = LV[k];
+                ev_push(EV_ON, t3, 60, 15, 0, 0);
+                meas(6); n = capblk(40);
+                pw[k] = tone(n, f0 * 2.0);
+            }
+            CHECK(pw[0] < pw[2] * 0.001 && pw[1] > pw[0] * 10.0 && pw[1] < pw[2] * 0.7, "18. LEVEL 2: %g, %g, %g", pw[0], pw[1], pw[2]);
+        }
+        /* DCA 2: its own envelope for line 2's level (ENV>DCA2 15), against line 2 following the level (0) */
+        for (k = 0; k < 2u; k++) {
+            double early, late;
+            PD2();
+            prj.pdx[t3][X_INT] = 12; prj.pdx[t3][X_EDCA2] = (int8_t)(k ? 15 : 0);
+            PDADSR(X_DCA2, 0, 8, 0, 4);
+            ev_push(EV_ON, t3, 60, 15, 0, 0);
+            meas(2); n = capblk(20);
+            early = tone(n, f0 * 2.0) / (tone(n, f0) + 1e-9);
+            for (b = 0; b < 260u; b++) block();
+            n = capblk(20);
+            late = tone(n, f0 * 2.0) / (tone(n, f0) + 1e-9);
+            if (k) CHECK(early > 0.3 && late < early * 0.1, "18. DCA 2: line 2 does not fade by itself (%g early, %g late)", early, late);
+            else CHECK(late > 0.3, "18. ENV>DCA2 0: line 2 fades (%g late)", late);
+        }
+        /* DCO 1: its envelope bends line 1's pitch (ENV>PIT +12: it starts an octave up and comes down) */
+        {
+            double ea, la, eb, lb;
+            PD2();
+            prj.snd[t3].p[P_WAVE2] = 0; prj.snd[t3].p[P_MENVP] = 12;
+            PDADSR(X_DCO1, 0, 7, 0, 4);
+            ev_push(EV_ON, t3, 60, 15, 0, 0);
+            meas(1); n = capblk(16);
+            ea = tone(n, f0 * 2.0); eb = tone(n, f0);
+            for (b = 0; b < 300u; b++) block();
+            n = capblk(20);
+            la = tone(n, f0 * 2.0); lb = tone(n, f0);
+            CHECK(ea > eb * 1.5 && lb > la * 5.0, "18. DCO 1: the pitch does not come down (early %g|%g, late %g|%g)", ea, eb, la, lb);
+        }
+        /* DCO 2: the same for line 2: held (sustain 15) it stays an octave up; with a decay it ends in unison with line 1 */
+        {
+            double ea, eb, la, lb;
+            PD2();
+            prj.pdx[t3][X_EDCO2] = 12; PDADSR(X_DCO2, 0, 7, 15, 4);
+            ev_push(EV_ON, t3, 60, 15, 0, 0);
+            meas(1); n = capblk(16);
+            ea = tone(n, f0 * 2.0); eb = tone(n, f0);
+            PD2();
+            prj.pdx[t3][X_EDCO2] = 12; PDADSR(X_DCO2, 0, 7, 0, 4);
+            ev_push(EV_ON, t3, 60, 15, 0, 0);
+            for (b = 0; b < 300u; b++) block();
+            n = capblk(20);
+            la = tone(n, f0 * 2.0); lb = tone(n, f0);
+            CHECK(ea > eb * 0.15 && la < ea * 0.05 && lb > la * 100.0, "18. DCO 2: line 2 does not come down (held %g|%g, late %g|%g)", ea, eb, la, lb);
+        }
+        /* DCW 1 and DCW 2: each tone has its own envelope, not the track's (the level holds, the tone falls) */
+        for (k = 0; k < 2u; k++) {
+            double e1, l1;
+            PD2();
+            prj.snd[t3].p[P_DCW] = 1; prj.snd[t3].p[P_EDCA] = 0;
+            if (k == 0u) { prj.snd[t3].p[P_EDCW] = 14; prj.snd[t3].p[P_WAVE2] = 0; PDADSR(X_DCW1, 0, 10, 2, 6); }
+            else { prj.pdx[t3][X_EDCW2] = 14; PDADSR(X_DCW2, 0, 10, 2, 6); }
+            ev_push(EV_ON, t3, 48, 15, 0, 0);
+            m0 = meas(3);
+            for (b = 0; b < 160u; b++) block();
+            m1 = meas(6);
+            e1 = m0.hf / (m0.pw + 1.0); l1 = m1.hf / (m1.pw + 1.0);
+            CHECK(e1 > l1 * 1.3, "18. DCW %u's own envelope: the tone does not fall (%g, %g)", k + 1u, e1, l1);
+        }
+        /* RING: line 1 x line 2 leaves the sum and difference tones; the originals go */
+        {
+            double f1 = hz_of(60), f2 = hz_of(67), o1, o2, r1, r2, rs;
+            PD2();
+            prj.pdx[t3][X_INT] = 7;
+            ev_push(EV_ON, t3, 60, 15, 0, 0);
+            meas(6); n = capblk(40);
+            o1 = tone(n, f1); o2 = tone(n, f1 + f2);
+            PD2();
+            prj.pdx[t3][X_INT] = 7; prj.pdx[t3][X_MODE] = 1; prj.pdx[t3][X_AMT] = 15;
+            ev_push(EV_ON, t3, 60, 15, 0, 0);
+            meas(6); n = capblk(40);
+            r1 = tone(n, f1); r2 = tone(n, f1 + f2); rs = tone(n, f2 - f1);
+            CHECK(r1 < o1 * 0.05 && r2 > o2 * 20.0 && rs > o1 * 0.05, "18. RING: the originals %g -> %g, the sum %g -> %g, the difference %g", o1, r1, o2, r2, rs);
+        }
+        /* NOISE: AMOUNT 0 does nothing, 15 makes it noisy */
+        {
+            double pw0, pw1;
+            PD2();
+            prj.snd[t3].p[P_WAVE2] = 0;
+            ev_push(EV_ON, t3, 48, 15, 0, 0);
+            meas(4); m0 = meas(10);
+            PD2();
+            prj.snd[t3].p[P_WAVE2] = 0; prj.pdx[t3][X_MODE] = 2; prj.pdx[t3][X_AMT] = 0;
+            ev_push(EV_ON, t3, 48, 15, 0, 0);
+            meas(4); m1 = meas(10);
+            pw0 = m0.pw; pw1 = m1.pw;
+            CHECK(pw1 > pw0 * 0.98 && pw1 < pw0 * 1.02, "18. NOISE 0 changes the sound (%g, %g)", pw0, pw1);
+            PD2();
+            prj.snd[t3].p[P_WAVE2] = 0; prj.pdx[t3][X_MODE] = 2; prj.pdx[t3][X_AMT] = 15;
+            ev_push(EV_ON, t3, 48, 15, 0, 0);
+            meas(4); m1 = meas(10);
+            CHECK(m0.hf / m0.pw < 0.02 && m1.hf / m1.pw > m0.hf / m0.pw * 20.0 && m1.pk < 32767, "18. NOISE 15: not noisy (%g against %g), peak %d", m1.hf / m1.pw, m0.hf / m0.pw, m1.pk);
+        }
+        /* POLY and CHD on a PD track: each note its own voice with its own five envelopes; an OFF lets them all go and they end */
+        {
+            double p48, p52, p55, pq;
+            PD2();
+            prj.snd[t3].p[P_WAVE2] = 0; prj.snd[t3].pad = (uint8_t)(3u << 4 | 0u);   /* POLY 4 */
+            prj.snd[t3].p[P_ATT] = 0; prj.snd[t3].p[P_DEC] = 0; prj.snd[t3].p[P_SUS] = 15;
+            pdx_env_from_main(t3);
+            ev_push(EV_ON, t3, 48, 15, 0, 0);
+            for (b = 0; b < 20u; b++) block();
+            ev_push(EV_ON, t3, 52, 15, 0, 0);
+            for (b = 0; b < 20u; b++) block();
+            ev_push(EV_ON, t3, 55, 15, 0, 0);
+            for (b = 0; b < 10u; b++) block();
+            CHECK(xv_count(t3) == 2u, "18. POLY 3 notes on PD: %u extra voices (want 2)", xv_count(t3));
+            n = capblk(40);
+            p48 = tone(n, hz_of(48)); p52 = tone(n, hz_of(52)); p55 = tone(n, hz_of(55)); pq = tone(n, hz_of(50));
+            CHECK(p48 > pq * 20.0 && p52 > pq * 20.0 && p55 > pq * 20.0, "18. POLY on PD: the three notes do not all sound (%g %g %g, between: %g)", p48, p52, p55, pq);
+            ev_push(EV_OFF, t3, 55, 0, 0, 0);
+            for (b = 0; b < 1500u && (tk[t3].stage || xv_count(t3) || tk[t3].amp); b++) block();
+            CHECK(!tk[t3].stage && !xv_count(t3), "18. PD voices never end (%u, %u)", tk[t3].stage, xv_count(t3));
+            PD2();                              /* CHD: a chord from one cell, line 2 on, interval 12 */
+            prj.snd[t3].p[P_WAVE2] = 1; prj.pdx[t3][X_INT] = 12;
+            ev_push(EV_ON, t3, 48, 15, FX_CHD, 0);
+            meas(8); n = capblk(40);
+            p48 = tone(n, hz_of(48)); p52 = tone(n, hz_of(52)); p55 = tone(n, hz_of(55)); pq = tone(n, hz_of(50));
+            CHECK(xv_count(t3) == 2u && p48 > pq * 20.0 && p52 > pq * 20.0 && p55 > pq * 20.0, "18. CHD on PD: %u extra voices, tones %g %g %g (between: %g)", xv_count(t3), p48, p52, p55, pq);
+            CHECK(xv[t3][0].pe.e[PE_DCA2].lv > 0 || xv[t3][0].pe.e[PE_DCA2].st, "18. a chord's voice has no DCA 2 envelope of its own");
+        }
+        /* the factory PD sounds: each plays, in three octaves, inside the range; and each is its own sound until it is touched */
+        for (k = preset_first(E_PD); k < NPRESET && PRESETS[k].engine == E_PD; k++) {
+            static const int N3[3] = {36, 48, 72};
+            uint32_t o;
+            fresh();
+            sound_preset(t3, k);
+            CHECK(sound_is_preset(t3), "18. PD sound %u is not itself after loading it", k);
+            for (o = 0; o < 3u; o++) {
+                int32_t pk = 0;
+                fresh();
+                sound_preset(t3, k);
+                prj.snd[t3].p[P_FXT] = FXT_OFF; prj.snd[t3].p[P_VOL] = 15; prj.snd[t3].p[P_VERB] = 0; prj.snd[t3].p[P_ECHO] = 0;
+                ev_push(EV_ON, t3, (uint32_t)N3[o], 15, 0, 0);
+                for (b = 0; b < 60u; b++) { m0 = meas(1); if (m0.pk > pk) pk = m0.pk; }
+                CHECK(pk > 400 && pk < 32767, "18. PD sound %u (%s) at note %d: peak %d", k, PRESETS[k].name[1], N3[o], pk);
+            }
+            fresh();
+            sound_preset(t3, k);
+            prj.pdx[t3][X_INT] = (int8_t)(prj.pdx[t3][X_INT] + 1);
+            CHECK(!sound_is_preset(t3), "18. PD sound %u: a changed interval still reads as the factory sound", k);
+        }
+        #undef PD2
+        #undef PDADSR
+        printf("18. PD: line 2 (interval, level), five envelopes, ring and noise mod, POLY and CHD, the factory sounds: %s\n", fails ? "NO" : "ok");
     }
     /* the SLICE engine's first sound chops (the markers and the slice keys), the SAMPLER's plays the notes */
     prj_new();

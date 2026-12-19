@@ -98,6 +98,27 @@ static void preset_sample(const preset_t *pr, sedit_t *e, uint8_t *pad)
             e->sl[k] = PRE_SL[i][k];
     }
 }
+static uint32_t preset_first(uint32_t e);
+/* PD's own parameters (prj.pdx): a track's start state, and a factory PD sound's row (PD_XP) */
+static void pdx_env_from_main(uint32_t t)       /* the five envelopes start as the ENVELOPE page's (a PD sound of before has these, so it plays as it did) */
+{
+    uint32_t i, k;
+    for (k = 0; k < 5u; k++)
+        for (i = 0; i < 4u; i++)
+            prj.pdx[t][X_DCW1 + k * 4u + i] = prj.snd[t].p[P_ATT + i];
+}
+static void pdx_defaults(uint32_t t)
+{
+    memset(prj.pdx[t], 0, NPDX);
+    prj.pdx[t][X_LV2] = 15;
+    prj.pdx[t][X_AMT] = 8;
+    pdx_env_from_main(t);
+}
+static const int8_t *pd_xrow(uint32_t k)        /* a factory PD sound's own parameters, or 0 */
+{
+    uint32_t f = preset_first(E_PD);
+    return k >= f && k - f < NPDP ? PD_XP[k - f] : 0;
+}
 static void sound_preset(uint32_t t, uint32_t k)   /* a factory sound: SOUND and the envelope; a sample's edit and loop start again (the rest stays) */
 {
     const preset_t *pr = &PRESETS[k % NPRESET];
@@ -115,6 +136,14 @@ static void sound_preset(uint32_t t, uint32_t k)   /* a factory sound: SOUND and
         prj.snd[t].pad &= POLY_OK(pr->engine) ? (was_smp ? 0x30u : 0x3Fu) : 0u;   /* (a sample's loop and ALIAS do not go on to another engine; POLY and GATE stay) */
     if (pr->engine == E_FM)
         fm_patch_load(t);
+    if (pr->engine == E_PD) {                   /* (PD: its own parameters too) */
+        const int8_t *xr = pd_xrow(k % NPRESET);
+        if (xr) {
+            memcpy(prj.pdx[t], xr, NPDX);
+            prj.snd[t].p[P_MENVP] = xr[NPDX];   /* (the last of the row: DCO 1's depth, on the MODULATION page) */
+        } else
+            pdx_defaults(t);
+    }
     if (pr->engine == E_SAMPLE) {
         prj.snd[t].p[P_SMODE] = (int8_t)smp_mode_for(prj.snd[t].p[P_SRC], prj.snd[t].p[P_SMODE]);
         preset_sample(pr, &prj.sed[t], &prj.snd[t].pad);
@@ -139,6 +168,11 @@ static int sound_is_preset(uint32_t t)          /* the sound is still its preset
         uint8_t pad;
         preset_sample(pr, &e, &pad);
         if (prj.snd[t].pad != pad || memcmp(&prj.sed[t], &e, sizeof e))
+            return 0;
+    }
+    if (pr->engine == E_PD) {                   /* PD: its own parameters too */
+        const int8_t *xr = pd_xrow(prj.snd[t].preset % NPRESET);
+        if (xr && (memcmp(prj.pdx[t], xr, NPDX) || prj.snd[t].p[P_MENVP] != xr[NPDX]))
             return 0;
     }
     if (pr->engine == E_FM)                     /* FM: its operators too (OPERATOR, OP ENV) */
@@ -303,6 +337,7 @@ static void prj_new(void)
     prj_v5_defaults();
     for (i = 0; i < NTRK; i++) {
         sound_mix_default(i);
+        pdx_defaults(i);
         sound_preset(i, preset_named(TRK_ENGINE0[i], TRK_S0[i]));
     }
     name_new(prj.name);
@@ -468,6 +503,7 @@ typedef struct {
     table_t tbl;
     sedit_t sed;
     uint8_t fmp[156];
+    int8_t pdx[NPDX];
 } snap_t;
 typedef union { pat_t p; snap_t s; } hslot_t;
 typedef char snap_fits_a_slot[sizeof(snap_t) <= sizeof(pat_t) ? 1 : -1];
@@ -506,6 +542,7 @@ static void hist_push_snd(hist_t *h, uint32_t t)
     s->tbl = prj.tbl[t];
     s->sed = prj.sed[t];
     memcpy(s->fmp, prj.fmp, sizeof s->fmp);
+    memcpy(s->pdx, prj.pdx[t], sizeof s->pdx);
     h->idx[h->top] = (uint8_t)(H_SND | t);
     h->sop[h->top] = 0;
     h->top = (uint8_t)((h->top + 1u) % NUNDO);
@@ -536,6 +573,7 @@ static int hist_pop(hist_t *h, hist_t *other)
         prj.snd[t] = s->snd;
         prj.tbl[t] = s->tbl;
         prj.sed[t] = s->sed;
+        memcpy(prj.pdx[t], s->pdx, sizeof s->pdx);
         if (s->snd.engine == E_FM)
             memcpy(prj.fmp, s->fmp, sizeof prj.fmp);
         sound_build(t);
@@ -985,6 +1023,8 @@ static uint32_t prj_body(uint32_t ver)          /* the bytes the CRC covers (the
     uint32_t pat_at = (uint32_t)((uint8_t *)&prj.pat - (uint8_t *)&prj);
     if (ver < 10u && ver != 4u)                 /* (formats 5 to 9: the song's own kits are not in them) */
         return (uint32_t)((uint8_t *)&prj.ckit - (uint8_t *)&prj);
+    if (ver == 11u)                             /* (format 11: no PD parameters: the block before the CRC) */
+        return (uint32_t)((uint8_t *)&prj.pdx - (uint8_t *)&prj);
     if (ver == 10u)                             /* (format 10: the DRUMSYN copies, not the DIGIDRUM ones) */
         return (uint32_t)((uint8_t *)&prj.dkit - (uint8_t *)&prj);
     return ver == 4u ? pat_at + NPAT * V4_PAT : (uint32_t)((uint8_t *)&prj.crc - (uint8_t *)&prj);
@@ -1051,7 +1091,7 @@ static int slot_valid(uint32_t k, char *name)   /* the slot holds a project: its
     uint32_t h[2], c = 0xFFFFFFFFu, off, body, crc_at;
     uint8_t buf[256];
     uint32_t crc;
-    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 10u && h[1] != 9u && h[1] != 8u && h[1] != 7u && h[1] != 6u && h[1] != 5u && h[1] != 4u))
+    if (store_read(k, 0, h, 8) || h[0] != PRJ_MAGIC || (h[1] != PRJ_VERSION && h[1] != 11u && h[1] != 10u && h[1] != 9u && h[1] != 8u && h[1] != 7u && h[1] != 6u && h[1] != 5u && h[1] != 4u))
         return 0;
     body = crc_at = prj_body(h[1]);
     for (off = 0; off < body; off += 256u) {    /* the CRC by pieces: no second copy of the project in RAM */
@@ -1183,6 +1223,11 @@ static void prj_sanitize(void)                  /* a loaded project: nothing out
         }
         sound_build(t);
     }
+    for (t = 0; t < NTRK; t++)                  /* (format 12: PD's own parameters, on every track) */
+        for (i = 0; i < NPDX; i++) {
+            const pdesc_t *d = &PDESC[E_PD][NPARAM + i];
+            prj.pdx[t][i] = (int8_t)clampi(prj.pdx[t][i], d->lo, d->hi);
+        }
     for (k = 0; k < NPAT; k++) {
         uint32_t r;
         if (!prj.pat[k].len || prj.pat[k].len > NROW) prj.pat[k].len = 16;
@@ -1248,8 +1293,12 @@ static int prj_load(uint32_t k)
         prj_loop_reset();
     if (ver <= 9)
         memset(prj.ckit, 0, sizeof prj.ckit);   /* (format 10: the song's own kits; a song of before has none) */
-    if (ver <= 10) {
+    if (ver <= 10)
         memset(prj.dkit, 0, sizeof prj.dkit);   /* (format 11: and DIGIDRUM's) */
+    if (ver <= 11) {                            /* (format 12: PD's own parameters; a PD sound of before plays as it did: its envelopes follow the ENVELOPE's) */
+        uint32_t t;
+        for (t = 0; t < NTRK; t++)
+            pdx_defaults(t);
         prj.version = PRJ_VERSION;
     }
     if (ver <= 5)
