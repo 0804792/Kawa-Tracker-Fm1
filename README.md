@@ -103,12 +103,18 @@ The **[sample importer](https://guizmoh.github.io/Kawa-Tracker-Fm1/samples.html)
 On a SAMPLE track, choose SOURCE = MY 1 to 4. Without a browser:
 `python3 install/kawa_samples.py put 1 my-sound.wav` (and `list`).
 
-## Back up your songs
+## Back up your songs and samples
 
-Over USB, with the FM-1 on: `python3 install/kawa_songs.py backup` copies the autosave and slots 1 to 3 into a folder, each as a
-checked `.kawasong` file (about 34 KB), while KAWA plays or not. `list` shows what is on the FM-1; `restore 2 song.kawasong` puts
-a file into slot 2 (KAWA stopped; the slot is replaced, so back up first; the autosave is never written); `check song.kawasong`
-tests a file without the FM-1. The song commands need KAWA step 36 or later on the FM-1. Needs `rtmidi2` or `mido` with `python-rtmidi`, as the sample tool.
+**In the browser:** the [sample page](samples.html) has a step 4, *Back up and restore*. *Back up my FM-1* saves every song and every
+sample into one `.kawabackup` file in your downloads; *Restore from a file* puts such a file back, on this FM-1 or on a second one,
+so the songs play the same on both. A single `.kawasong` or `.kawasample` file can be restored too (you choose the slot). KAWA must be stopped to restore.
+
+**From a terminal**, with the FM-1 on: `python3 install/kawa_songs.py backup` writes a folder with each song (`.kawasong`), each
+sample (`.kawasample`) and a `backup.kawabackup` that holds them all; `backup --songs-only` leaves the samples out. `list` shows what is on
+the FM-1; `restore 2 song.kawasong` puts a song into slot 2; `restore my-03-KICK.kawasample 3` puts a sample into MY 3;
+`restore backup.kawabackup` puts everything back (`--clear` also empties the sample slots the file does not have); `check FILE` tests a file
+without the FM-1. The autosave is saved but never written back. Restoring replaces what is in the slots at once: back up first.
+Needs `rtmidi2` or `mido` with `python-rtmidi`, as the sample tool. Song backup needs KAWA step 36 or later on the FM-1, sample backup step 37.
 
 ## Something wrong?
 

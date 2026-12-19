@@ -79,7 +79,7 @@ const test = (name, fn) => tests.push([name, fn]);
 const seenAll = [];
 
 async function open(o = {}, url) {
-    const ctx = await browser.newContext({ viewport: o.viewport || { width: 1100, height: 900 }, acceptDownloads: false });
+    const ctx = await browser.newContext({ viewport: o.viewport || { width: 1100, height: 900 }, acceptDownloads: !!o.downloads });
     if (!o.real) await ctx.addInitScript({ content: mockInit(o) });
     const page = await ctx.newPage();
     const seen = { external: [], errors: [], requests: [] };
@@ -551,6 +551,65 @@ test("Tidy slots closes the gaps after a question; Erase all samples empties the
     await page.locator("#confirm-yes").click();
     await page.waitForFunction(() => !window.__dev.usrData[0] && !window.__dev.usrData[1] && !window.__dev.usrData[2]);
     await ctx.close();
+});
+
+test("Back up and restore: the backup file holds the songs and samples; a second FM-1 gets them back, byte for byte", async () => {
+    const song = (name, seed) => ({ name, seed });
+    const mk = `(function (name, seed, len) { var d = new Uint8Array(len), dv = new DataView(d.buffer), a = seed; for (var i = 24; i < len - 4; i++) { a = (a * 1103515245 + 12345) >>> 0; d[i] = a >>> 24; } dv.setUint32(0, 0x4157414B, true); dv.setUint32(4, 12, true); for (var j = 0; j < name.length; j++) d[8 + j] = name.charCodeAt(j); dv.setUint32(len - 4, KawaSamples.crc32(d.subarray(0, len - 4)), true); return d; })`;
+    const A = await open({ downloads: true });
+    await files(A.page, [["kick.wav", F.kick], ["hat.wav", F.hat]]);
+    await settled(A.page, 2);
+    await A.page.locator("#connect").click();
+    await A.page.waitForFunction(() => /Connected to FM-1/.test(document.getElementById("devtext").textContent));
+    await A.page.waitForFunction(() => !document.getElementById("bk-backup").disabled, null, { timeout: 5000 });
+    await A.page.locator("#send").click();
+    await A.page.waitForFunction(() => /^Done: 2 sounds sent/.test(document.getElementById("summary").textContent), null, { timeout: 15000 });
+    await A.page.evaluate(`(function () { var mk = ${mk}; window.__dev.songs[1] = mk("CHIP FOLLE", 1, 34552); window.__dev.songs[3] = mk("ABYSSE", 2, 34552); })()`);
+    const [dl] = await Promise.all([A.page.waitForEvent("download"), A.page.locator("#bk-backup").click()]);
+    assert.match(dl.suggestedFilename(), /^kawa-backup-\d{4}-\d\d-\d\d\.kawabackup$/);
+    const bytes = fs.readFileSync(await dl.path());
+    await A.page.waitForFunction(() => /^Saved 2 songs and 2 samples/.test(document.getElementById("bk-msg").textContent));
+    const items = K.unbundle(new Uint8Array(bytes));
+    assert.deepEqual(items.map(e => [e.kind, e.slot, e.info.name]), [[1, 1, "CHIP FOLLE"], [1, 3, "ABYSSE"], [2, 0, "KICK"], [2, 1, "HAT"]]);
+    assert.deepEqual(await devBad(A.page), { violations: [], refusals: [] });
+    assert.deepEqual(A.seen.errors, []);
+    await A.ctx.close();
+
+    const B = await open();
+    await B.page.locator("#connect").click();
+    await B.page.waitForFunction(() => /Connected to FM-1/.test(document.getElementById("devtext").textContent));
+    await B.page.waitForFunction(() => !document.getElementById("bk-backup").disabled && window.__kawaSamples.slots, null, { timeout: 5000 }).catch(() => {});
+    await B.page.waitForTimeout(800);
+    await B.page.setInputFiles("#bk-file", { name: "kawa-backup.kawabackup", mimeType: "application/octet-stream", buffer: Buffer.from(bytes) });
+    await B.page.waitForTimeout(1500);
+    if (!(await B.page.locator("dialog[open]").count())) throw new Error("no dialog; msg=" + (await B.page.locator("#bk-msg").innerText()) + " errors=" + JSON.stringify(B.seen.errors));
+    const q = await B.page.locator("dialog").innerText();
+    assert.match(q, /Restore 2 samples and 2 songs/);
+    assert.match(q, /MY 1: KICK/);
+    assert.match(q, /Song 3: ABYSSE/);
+    await B.page.locator("#confirm-yes").click();
+    await B.page.waitForFunction(() => /^Restored 4 items/.test(document.getElementById("bk-msg").textContent), null, { timeout: 20000 });
+    assert.deepEqual(await devSlot(B.page, 0), Array.from(prepared(F.kick)));
+    assert.deepEqual(await devSlot(B.page, 1), Array.from(prepared(F.hat)));
+    const songs = await B.page.evaluate(() => window.__dev.songs.map(s => (s ? Array.from(s) : null)));
+    assert.deepEqual(songs[1], Array.from(items[0].data));
+    assert.deepEqual(songs[3], Array.from(items[1].data));
+    assert.equal(songs[0], null);
+    assert.equal(await B.page.locator("#slots li:not(.empty)").count(), 2, "the sample tiles show them");
+    assert.deepEqual(await devBad(B.page), { violations: [], refusals: [] });
+    assert.deepEqual(B.seen.errors, []);
+    // a damaged file is refused in words; a single song file asks for the slot
+    await B.page.setInputFiles("#bk-file", { name: "bad.kawabackup", mimeType: "application/octet-stream", buffer: Buffer.from(bytes.subarray(0, bytes.length - 20)) });
+    await B.page.waitForFunction(() => /bad\.kawabackup: .*(checksum|cut)/.test(document.getElementById("bk-msg").textContent));
+    await B.page.setInputFiles("#bk-file", { name: "one.kawasong", mimeType: "application/octet-stream", buffer: Buffer.from(items[0].data) });
+    await B.page.waitForSelector("dialog[open]");
+    assert.match(await B.page.locator("dialog").innerText(), /Restore song CHIP FOLLE\?/);
+    await B.page.locator("dialog select").selectOption("2");
+    await B.page.locator("#confirm-yes").click();
+    await B.page.waitForFunction(() => /^Restored 1 item/.test(document.getElementById("bk-msg").textContent), null, { timeout: 20000 });
+    assert.deepEqual(await B.page.evaluate(() => Array.from(window.__dev.songs[2])), Array.from(items[0].data));
+    await shot(B.page, "samples-backup");
+    await B.ctx.close();
 });
 
 test("Erase empties a slot after a question; the tiles follow", async () => {

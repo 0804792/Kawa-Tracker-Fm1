@@ -259,6 +259,21 @@ body.dragging .overlay { display: grid; }
   </div>
 </section>
 
+<section class="card" id="backup" aria-labelledby="bk-h">
+  <h2 id="bk-h"><span class="n">4</span> Back up and restore</h2>
+  <p class="note">Saves every song and every sample on the FM-1 into one file (<code>.kawabackup</code>), and puts such a file back: on this FM-1, or on a second one, so your songs play the same on both. Samples go in first, then the songs. Needs KAWA of step 37 or later on the FM-1 (step 36 backs up songs only).</p>
+  <div class="row">
+    <button type="button" id="bk-backup" disabled>Back up my FM-1</button>
+    <button type="button" id="bk-restore" disabled>Restore from a file…</button>
+    <label class="note"><input type="checkbox" id="bk-clear"> Also empty the sample slots the file does not have</label>
+    <input class="vh" id="bk-file" type="file" accept=".kawabackup,.kawasong,.kawasample">
+  </div>
+  <div class="bar" id="bk-bar" hidden><i></i></div>
+  <p class="note" id="bk-step" role="status" aria-live="polite"></p>
+  <div id="bk-msg" class="msg info" role="status" aria-live="polite" hidden></div>
+  <p class="note">A single <code>.kawasong</code> or <code>.kawasample</code> file can be restored too: you choose the slot. The autosave (the song the FM-1 starts with) is backed up but never written back. Restoring replaces what is in the slots at once: back up first, and press PLAY on the FM-1 to stop it.</p>
+</section>
+
 <section class="card">
   <details class="how">
     <summary>What happens to a sound, and how to use it</summary>
@@ -267,7 +282,7 @@ body.dragging .overlay { display: grid; }
       <li>The <strong>silence before the sound</strong> is removed, the sound is <strong>normalised</strong> to 95 % (unless you untick <em>Normalise</em>), resampled to the rate you choose (<strong>2 to 48 kHz</strong>, or the file's own), cut to <strong>36 608 bytes</strong> (the FM-1 shares 37 sectors of 4 KB between the entries, each takes what it needs: 1.66 s at 22 kHz, 3.3 s at 11 kHz, 0.76 s at 48 kHz) with a very short fade at the end, and stored as <strong>8-bit mu-law</strong>, like KAWA's own breaks. The waveform and <em>Play</em> show exactly that result.</li>
       <li>Name: up to 11 characters (A-Z, 0-9, space and <code>_ - . ! + #</code>). It is what the FM-1 shows.</li>
       <li>On the FM-1: a track's <strong>SOUND</strong> page (<kbd>EDIT</kbd>), engine <strong>SAMPLE</strong>, <strong>SOURCE</strong> = <strong>MY 1</strong> to <strong>MY 4</strong>.</li>
-      <li>The samples live in the FM-1's flash: they stay when it is switched off, and are not part of a project file.</li>
+      <li>The samples live in the FM-1's flash: they stay when it is switched off, and are not part of a project file. Step 4 saves them, with the songs, into a backup file, so a second FM-1 can play the same songs.</li>
       <li>Without a browser: <code>python3 install/kawa_samples.py put 1 kick.wav</code> does the same.</li>
     </ul>
   </details>
@@ -811,6 +826,7 @@ function renderControls() {
     $("why").textContent = why;
     $("cancel").hidden = !sending;
     document.body.classList.toggle("busy", sending);
+    if (typeof renderBackup === "function") renderBackup();
 }
 
 async function send() {
@@ -897,6 +913,101 @@ window.addEventListener("drop", e => {
     if (e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
 });
 $("file").addEventListener("change", e => { if (e.target.files && e.target.files.length) addFiles(e.target.files); e.target.value = ""; });
+
+// ---------------------------------------------------------------- 4. back up and restore (songs and samples)
+let bkBusy = false, bkCtl = null;
+function renderBackup() {
+    const ok = !!dev && !sending && !bkBusy && dev.fm1.canSongs;
+    $("bk-backup").disabled = !ok;
+    $("bk-restore").disabled = !ok;
+    $("bk-clear").disabled = !ok;
+}
+function bkBar(frac) { $("bk-bar").hidden = frac === null; if (frac !== null) $("bk-bar").firstElementChild.style.width = Math.round(frac * 100) + "%"; }
+function download(name, bytes) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const bkHooks = () => ({ step: t => { $("bk-step").textContent = t; }, progress: (s, t) => bkBar(t ? s / t : 0), signal: bkCtl.signal });
+async function bkRun(fn) {
+    if (!dev || bkBusy || sending) return;
+    bkBusy = true;
+    bkCtl = new AbortController();
+    say($("bk-msg"), "");
+    renderControls();
+    try { await fn(); }
+    catch (e) { say($("bk-msg"), e.message || String(e), "err"); }
+    finally {
+        bkBusy = false;
+        bkCtl = null;
+        bkBar(null);
+        $("bk-step").textContent = "";
+        renderControls();
+    }
+}
+function backup() {
+    return bkRun(async () => {
+        const r = await K.backupAll(dev.fm1, bkHooks());
+        if (!r.entries.length) { say($("bk-msg"), "Nothing to back up: the FM-1 has no songs and no samples.", "info"); return; }
+        const songs = r.entries.filter(e => e.kind === 1).length, smps = r.entries.length - songs, bytes = K.bundle(r.entries);
+        download("kawa-backup-" + new Date().toISOString().slice(0, 10) + ".kawabackup", bytes);
+        say($("bk-msg"), "Saved " + songs + (songs === 1 ? " song" : " songs") + " and " + smps + (smps === 1 ? " sample" : " samples") + " (" + Math.round(bytes.length / 1024) + " KB) as a backup file in your downloads." +
+            (r.skipped.length ? " Not saved: " + r.skipped.join("; ") + "." : ""), r.skipped.length ? "info" : "ok");
+    });
+}
+async function restoreFile(file) {
+    if (!file || !dev || bkBusy || sending) return;
+    let entries;
+    try { entries = K.readBackupFile(file.name, new Uint8Array(await file.arrayBuffer())); }
+    catch (e) { say($("bk-msg"), file.name + ": " + e.message, "err"); return; }
+    let songs, mine;
+    try { songs = await dev.fm1.songList(); mine = await dev.fm1.list(); }
+    catch (e) { say($("bk-msg"), e.message, "err"); return; }
+    if (entries.length === 1 && entries[0].slot < 0) {                       // a single file: the person chooses the slot
+        const e = entries[0], sel = el("select"), isSong = e.kind === 1;
+        const n = isSong ? 3 : Math.min(K.NSLOTS, dev.fm1.limits.slots);
+        for (let k = isSong ? 1 : 0; k < (isSong ? 4 : n); k++) {
+            const used = isSong ? songs[k] && songs[k].format : mine[k] && mine[k].used;
+            const o = el("option", "", (isSong ? "Song " + k : slotLabel(k)) + (used ? " (in use: " + (isSong ? songs[k].name : mine[k].name) + ")" : " (empty)"));
+            o.value = String(k);
+            sel.appendChild(o);
+        }
+        const free = Array.from(sel.options).find(o => /empty/.test(o.textContent));
+        if (free) sel.value = free.value;
+        const ok = await ask(isSong ? "Restore song " + e.info.name + "?" : "Restore sample " + e.info.name + "?", b => {
+            b.appendChild(el("p", "", "Into which slot?"));
+            b.appendChild(sel);
+            b.appendChild(el("p", "strong", "What is in that slot is replaced at once. Press PLAY on the FM-1 first if it is playing."));
+        }, "Restore", "Cancel");
+        if (!ok) return;
+        e.slot = Number(sel.value);
+    } else {
+        const smps = entries.filter(e => e.kind === 2), sg = entries.filter(e => e.kind === 1 && e.slot >= 1);
+        const clear = $("bk-clear").checked;
+        const ok = await ask("Restore " + smps.length + (smps.length === 1 ? " sample" : " samples") + " and " + sg.length + (sg.length === 1 ? " song" : " songs") + "?", b => {
+            const ul = el("ul");
+            smps.forEach(e => ul.appendChild(el("li", "", slotLabel(e.slot) + ": " + e.info.name + (mine[e.slot] && mine[e.slot].used ? " (replaces " + mine[e.slot].name + ")" : ""))));
+            sg.forEach(e => ul.appendChild(el("li", "", "Song " + e.slot + ": " + e.info.name + (songs[e.slot] && songs[e.slot].format ? " (replaces " + songs[e.slot].name + ")" : ""))));
+            b.appendChild(ul);
+            if (entries.some(e => e.kind === 1 && e.slot === 0)) b.appendChild(el("p", "", "The autosave in the file is not restored."));
+            if (clear) b.appendChild(el("p", "", "The sample slots the file does not have are emptied."));
+            b.appendChild(el("p", "strong", "Press PLAY on the FM-1 first if it is playing. Do not unplug it or switch it off until this is done."));
+        }, "Restore", "Cancel");
+        if (!ok) return;
+    }
+    await bkRun(async () => {
+        const done = await K.restoreAll(dev.fm1, entries, { clear: $("bk-clear").checked && entries.length > 1 }, bkHooks());
+        await readSlots();
+        say($("bk-msg"), "Restored " + done.length + (done.length === 1 ? " item" : " items") + ". On the FM-1: PROJECT page, LOAD, to open a song.", "ok");
+    });
+}
+$("bk-backup").onclick = backup;
+$("bk-restore").onclick = () => $("bk-file").click();
+$("bk-file").addEventListener("change", e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; restoreFile(f); });
 
 renderAll();
 window.__kawaSamples = { get items() { return items; }, get dev() { return dev; } };   // (for the tests)

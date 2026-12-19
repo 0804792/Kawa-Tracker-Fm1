@@ -215,7 +215,7 @@ test("pack7 / unpack7 / frames / parse_reply / CRC-32 / header: the Python tool'
         const b = unhex(h), q = p.payloads[i];
         assert.equal(hex(K.pack7(b)), q.pack7, "pack7 " + h.length / 2);
         assert.equal(hex(K.unpack7(unhex(q.pack7))), q.unpack7, "unpack7 " + h.length / 2);
-        for (const n of Object.keys(K.CMD)) assert.equal(hex(K.frame(n, b)), q.frames[n], `frame ${n} ${h.length / 2}`);
+        for (const n of Object.keys(K.CMD).filter(n => K.CMD[n] <= 6)) assert.equal(hex(K.frame(n, b)), q.frames[n], `frame ${n} ${h.length / 2}`);
         assert.equal(K.crc32(b), q.crc, "crc32 " + h.length / 2);
     });
     replies.forEach((h, i) => {
@@ -531,10 +531,10 @@ test("MockFm1 is the firmware's parser: hand-made bad frames are refused as kawa
         assert.equal(dev.usrData[1], null);
     }
     // an unknown command, a frame with a byte >= 0x80, a frame too long, another status inside: no reply or an error
-    out.length = 0; dev.receive(rawFrame(9, []));
-    assert.equal(out[0].cmd, 9);
+    out.length = 0; dev.receive(rawFrame(13, []));
+    assert.equal(out[0].cmd, 13);
     assert.equal(out[0].body[0], EARGS, "an unknown command");
-    assert.throws(() => K.frame(9, []), e => e.code === "badargs", "the page itself cannot build one");
+    assert.throws(() => K.frame(13, []), e => e.code === "badargs", "the page itself cannot build one");
     out.length = 0; dev.receive(Uint8Array.of(0xF0, 0x7D, 0x4B, 0x57, 0x01, 0x90, 0xF7));
     assert.equal(out.length, 0, "a status byte inside a frame aborts it");
     out.length = 0; dev.receive(Uint8Array.from([0xF0, 0x7D, 0x4B, 0x57, 0x03, ...new Array(700).fill(0x11), 0xF7]));
@@ -564,7 +564,7 @@ test("success: INFO, BEGIN, 143 WRITEs, END; the sound is in the slot, the frame
     const data = K.prepare(K.fromChannels([tone(44100, 3, 330, 0.7, 0.3)], 44100)).data;   // cut to the whole slot
     assert.equal(data.length, K.CAP);
     await withFm1({}, async (fm1, b) => {
-        assert.deepEqual(fm1.info, { version: "0.4", slots: 16, cap: K.CAP, sectors: 37, free: 37, proto: 3 });
+        assert.deepEqual(fm1.info, { version: "0.4", slots: 16, cap: K.CAP, sectors: 37, free: 37, proto: 3, ext: 3 });
         const empty = await fm1.list();
         assert.equal(empty.length, 16);
         assert.deepEqual(empty.slice(0, 4).map(s => s.used), [false, false, false, false]);
@@ -1157,6 +1157,115 @@ test("the REAL firmware and MockFm1 answer alike: the same frames give the same 
 }, "cc");
 
 // ====================================================================================================================
+
+// ====================================================================================================================
+// 4. backups: songs and samples (step 36 and 37)
+// ====================================================================================================================
+
+function songBytes(name, seed, format = 12, len = 34552) {
+    const d = new Uint8Array(len), dv = new DataView(d.buffer), r = rng(seed);
+    for (let i = 24; i < len - 4; i++) d[i] = (r() * 256) | 0;
+    dv.setUint32(0, 0x4157414B, true); dv.setUint32(4, format, true);
+    for (let i = 0; i < name.length; i++) d[8 + i] = name.charCodeAt(i);
+    dv.setUint32(len - 4, K.crc32(d.subarray(0, len - 4)), true);
+    return d;
+}
+
+test("backup and restore: songs and samples from one FM-1 to another, through a .kawabackup, the same bytes", async () => {
+    const songs = [songBytes("AUTO ONE", 1), songBytes("CHIP FOLLE", 2), null, songBytes("ABYSSE", 3, 11, 34384)];
+    const snd1 = K.prepare(K.fromChannels([tone(22050, 0.6, 220, 0.7, 0.8)], 22050)).data, snd2 = K.prepare(K.fromChannels([noise(22050, 1.4, 0.5, 4)], 22050)).data;
+    let file;
+    await withFm1({}, async (a, ba) => {
+        ba.dev.songs = songs.slice();
+        await a.send(2, snd1, 22050, "WORM", { mode: K.MODE.CHOP });
+        await a.send(9, snd2, 22050, "PAD");
+        const r = await K.backupAll(a);
+        assert.equal(r.skipped.length, 0, r.skipped.join("; "));
+        assert.deepEqual(r.entries.map(e => [e.kind, e.slot]), [[1, 0], [1, 1], [1, 3], [2, 2], [2, 9]]);
+        assert.equal(r.entries[0].info.name, "AUTO ONE");
+        assert.equal(r.entries[3].info.mode, K.MODE.CHOP, "the mode flag it was sent for is kept");
+        noBad(ba.dev);
+        file = K.bundle(r.entries);
+    });
+    // another FM-1, with other things in it
+    await withFm1({}, async (b, bb) => {
+        bb.dev.songs = [null, null, songBytes("OTHER", 9), null];
+        await b.send(0, snd2, 22050, "OLD");
+        await b.send(9, snd1, 22050, "PAD2");
+        const entries = K.unbundle(file);
+        assert.equal(entries.length, 5);
+        const done = await K.restoreAll(b, entries, { clear: true });
+        assert.equal(done.length, 4, "four restored: the autosave is never written");
+        noBad(bb.dev);
+        assert.deepEqual(Array.from(bb.dev.songs[1]), Array.from(songs[1]));
+        assert.deepEqual(Array.from(bb.dev.songs[3]), Array.from(songs[3]));
+        assert.equal(bb.dev.songs[0], null, "the autosave is not written");
+        assert.deepEqual(Array.from(bb.dev.songs[2]), Array.from(songBytes("OTHER", 9)), "a song slot the backup does not have is left");
+        assert.deepEqual(Array.from(bb.dev.slotSound(2)), Array.from(snd1));
+        assert.deepEqual(Array.from(bb.dev.slotSound(9)), Array.from(snd2));
+        assert.equal(bb.dev.usrData[0], null, "--clear: a MY slot the backup does not have is emptied");
+        assert.equal(bb.dev.slotName(2), "WORM");
+        assert.equal((bb.dev.usrHdr[2].rsv1 >>> 8) & 3, K.MODE.CHOP, "its mode comes with it");
+        // the next backup of it is the first one's samples and songs, byte for byte
+        const again = await K.backupAll(b);
+        assert.deepEqual(again.entries.filter(e => e.kind === 2).map(e => Array.from(e.data.subarray(12))).length, 2);
+        assert.deepEqual(Array.from(again.entries.find(e => e.kind === 2 && e.slot === 2).data.subarray(256)), Array.from(snd1));
+    });
+});
+
+test("a backup file: damage is found; single files are read; the Python tool reads the page's bundle", async () => {
+    const s = songBytes("X", 5), snd = K.prepare(K.fromChannels([tone(22050, 0.5, 300, 0.7, 1)], 22050)).data;
+    const smp = (await withFm1({}, async fm1 => { await fm1.send(0, snd, 22050, "TONE"); return fm1.readSample(0, snd.length); }));
+    assert.equal(K.sampleOk(smp).name, "TONE");
+    const file = K.bundle([{ kind: 1, slot: 1, data: s }, { kind: 2, slot: 0, data: smp }]);
+    const bad = Uint8Array.from(file); bad[300] ^= 1;
+    assert.throws(() => K.unbundle(bad), /checksum/);
+    assert.throws(() => K.unbundle(file.subarray(0, file.length - 9)), /checksum|cut/);
+    assert.throws(() => K.unbundle(Uint8Array.from([1, 2, 3])), /not a KAWA backup/);
+    const bs = Uint8Array.from(s); bs[100] ^= 1;
+    assert.throws(() => K.songOk(bs), /checksum/);
+    assert.throws(() => K.songOk(songBytes("X", 5, 99)), /not a KAWA song/);
+    assert.equal(K.readBackupFile("song.kawasong", s)[0].info.name, "X");
+    assert.equal(K.readBackupFile("tone.kawasample", smp)[0].info.rate, 22050);
+    assert.throws(() => K.readBackupFile("notes.txt", s), /Choose a/);
+    const tmp = path.join(os.tmpdir(), "kawabak-" + process.pid + ".kawabackup");
+    fs.writeFileSync(tmp, file);
+    try {
+        const code = `import sys; sys.path.insert(0, ${JSON.stringify(path.join(ROOT, "install"))}); import kawa_songs as k; items = k.unbundle(open(${JSON.stringify(tmp)}, 'rb').read()); [(k.song_ok if i[0] == 1 else k.smp_ok)(i[2]) for i in items]; print(len(items))`;
+        const out = cp.spawnSync("python3", ["-c", code], { encoding: "utf8" });
+        if (out.error || out.status === null) throw new Error("no python3");
+        assert.equal(out.status, 0, out.stderr);
+        assert.equal(out.stdout.trim(), "2");
+    } finally { fs.unlinkSync(tmp); }
+});
+
+test("an older KAWA (no song commands): the page says so; a refused song (the CRC) leaves its slot empty", async () => {
+    await withFm1({ ext: 0 }, async fm1 => {
+        assert.equal(fm1.canSongs, false);
+        await assert.rejects(K.backupAll(fm1), /older than step 36/);
+    });
+    await withFm1({ ext: 1 }, async fm1 => {
+        const r = await K.backupAll(fm1);
+        assert.ok(r.skipped.some(t => /step 37/.test(t)));
+    });
+    await withFm1({}, async (fm1, b) => {
+        const s = songBytes("OK", 6);
+        b.dev.songs[2] = songBytes("KEPT", 7);
+        const bad = Uint8Array.from(s); bad[500] ^= 1;
+        // the page checks before sending; the FM-1 checks too: send the bad one by hand
+        const link = fm1.link;
+        await link.ask(K.CMD.SONG_BEGIN, Uint8Array.of(2, bad.length & 255, bad.length >> 8, 0), 250);
+        for (let off = 0; off < bad.length; off += 128) {
+            const c = bad.subarray(off, Math.min(bad.length, off + 128)), a = new Uint8Array(4 + c.length);
+            a[0] = 2; a[1] = off & 255; a[2] = (off >> 8) & 255; a[3] = off >> 16; a.set(c, 4);
+            await link.ask(K.CMD.SONG_WRITE, a, 250);
+        }
+        const end = await link.ask(K.CMD.SONG_END, [2], 250);
+        assert.equal(end[0], 4, "CRC refused");
+        assert.equal(b.dev.songs[2], null, "its slot is empty, not half a song");
+        await assert.rejects(fm1.writeSong(2, bad), /checksum/, "and the page would not have sent it");
+    });
+});
 
 (async () => {
     const only = process.argv[2];

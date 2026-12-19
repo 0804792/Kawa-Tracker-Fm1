@@ -72,6 +72,8 @@ class MockFm1 {
         this.processed = {};
         this.sxOn = 0; this.sxPos = 0; this.sxCollect = 0; this.sxReady = 0; this.sxFrame = [];
         this.eraseCalls = 0; this.progCalls = 0; this.erased = [];
+        this.songs = [null, null, null, null];          // the four project slots (step 36): each the song's bytes, or null
+        this.sg = null;                                 // a song session: {slot, len, next, head, data, lastRc}
         this.dead = false;                              // mute: nothing is processed any more
         this.unplugged = false;
         this.out = null;                                // set by MockMidi: (Uint8Array) -> void
@@ -183,7 +185,8 @@ class MockFm1 {
             r[13] = USR_NS;
             r[14] = (USR_NS - this.usrNs.reduce((x, y) => x + y, 0)) & 255;
             r[15] = this.o.proto;
-            this.reply(cmd, r, 16);
+            r[16] = this.o.ext === undefined ? 3 : this.o.ext;      // (step 36/37: bit 0 the song commands, bit 1 SMP_READ)
+            this.reply(cmd, r, this.o.ext === -1 ? 16 : 17);
             return;
         }
         case 2: {
@@ -258,6 +261,71 @@ class MockFm1 {
                 r[q + 18] = this.usrNs[e]; r[q + 19] = this.usrSec[e];
             }
             this.reply(cmd, r, 3 + cnt * 20);
+            return;
+        }
+        case 7: {                                       // SONG_LIST
+            r[1] = 4; r[2] = 0x9000 & 255; r[3] = (0x9000 >> 8) & 255; r[4] = 0;
+            for (let q = 0; q < 4; q++) {
+                const d = this.songs[q], o = 5 + q * 20;
+                if (!d) continue;
+                r[o] = d[4];
+                for (let i = 0; i < 16; i++) r[o + 1 + i] = d[8 + i];
+                r[o + 17] = d.length & 255; r[o + 18] = (d.length >> 8) & 255; r[o + 19] = d.length >> 16;
+            }
+            this.reply(cmd, r, 5 + 80);
+            return;
+        }
+        case 8: {                                       // SONG_READ
+            const off = n >= 4 ? (a[1] | a[2] << 8 | a[3] << 16) >>> 0 : 0, len = n >= 5 ? a[4] : 0;
+            r[2] = n >= 4 ? a[1] : 0; r[3] = n >= 4 ? a[2] : 0; r[4] = n >= 4 ? a[3] : 0;
+            if (n !== 5 || k >= 4 || len < 1 || len > 80 || off + len > 0x9000) { rc(EARGS, "SONG_READ arguments"); this.reply(cmd, r, 5); return; }
+            const d = this.songs[k];
+            for (let i = 0; i < len; i++) r[5 + i] = d && off + i < d.length ? d[off + i] : 0xFF;
+            this.reply(cmd, r, 5 + len);
+            return;
+        }
+        case 9: {                                       // SONG_BEGIN
+            const len = n === 4 ? (a[1] | a[2] << 8 | a[3] << 16) >>> 0 : 0;
+            if (n !== 4 || k < 1 || k >= 4 || len < 64 || len > 0x9000) { rc(EARGS, "SONG_BEGIN arguments"); break; }
+            if (this.sqPlay) { rc(EBUSY, "SONG_BEGIN playing"); break; }
+            if (this.slot !== 0xFF) this.endSession();
+            this.smpKill = 1; this.audioHold = 1;
+            this.songs[k] = null;
+            this.sg = { slot: k, len, next: 0, head: new Uint8Array(8), data: new Uint8Array(len), lastRc: 0 };
+            break;
+        }
+        case 10: {                                      // SONG_WRITE
+            const off = n >= 4 ? (a[1] | a[2] << 8 | a[3] << 16) >>> 0 : 0xFFFFFFFF, len = n >= 4 ? n - 4 : 0, g = this.sg;
+            r[2] = n >= 4 ? a[1] : 0; r[3] = n >= 4 ? a[2] : 0; r[4] = n >= 4 ? a[3] : 0;
+            if (n < 5 || len > 128 || !g || off + len > g.len) { rc(!g ? ESTATE : EARGS, "SONG_WRITE"); this.reply(cmd, r, 5); return; }
+            if (k !== g.slot) { rc(ESTATE, "SONG_WRITE slot"); this.reply(cmd, r, 5); return; }
+            if (off + len === g.next && off < g.next) { r[0] = g.lastRc; this.reply(cmd, r, 5); return; }   // the same frame again
+            if (off !== g.next) { rc(ESTATE, "SONG_WRITE out of order"); this.reply(cmd, r, 5); return; }
+            g.data.set(a.subarray(4, 4 + len), off);
+            g.next = off + len;
+            this.reply(cmd, r, 5);
+            return;
+        }
+        case 11: {                                      // SONG_END: the first 8 bytes last, then the CRC
+            const g = this.sg;
+            if (n !== 1) { rc(EARGS, "SONG_END length"); break; }
+            if (!g || k !== g.slot) { rc(ESTATE, "SONG_END without session"); break; }
+            const d = g.data, dv = new DataView(d.buffer);
+            const ok = g.next === g.len && g.len >= 64 && dv.getUint32(0, true) === 0x4157414B && d[4] >= 4 && d[4] <= 12 &&
+                cCrc(d.subarray(0, g.len - 4)) === dv.getUint32(g.len - 4, true);
+            this.sg = null; this.audioHold = 0;
+            if (!ok) { rc(ECRC, "SONG_END CRC"); break; }
+            this.songs[k] = d;
+            this.toasts++;
+            break;
+        }
+        case 12: {                                      // SMP_READ
+            const off = n >= 4 ? (a[1] | a[2] << 8 | a[3] << 16) >>> 0 : 0, len = n >= 5 ? a[4] : 0;
+            r[2] = n >= 4 ? a[1] : 0; r[3] = n >= 4 ? a[2] : 0; r[4] = n >= 4 ? a[3] : 0;
+            if (n !== 5 || k >= NUSR || len < 1 || len > 80) { rc(EARGS, "SMP_READ arguments"); this.reply(cmd, r, 5); return; }
+            if (!this.usrNs[k] || off + len > this.usrNs[k] * USR_SEC) { rc(ESTATE, "SMP_READ empty"); this.reply(cmd, r, 5); return; }
+            r.set(this.kwRead(this.slotAt(k) + off, len), 5);
+            this.reply(cmd, r, 5 + len);
             return;
         }
         default:

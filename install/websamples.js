@@ -41,8 +41,8 @@ const validRate = r => Number.isInteger(r) && r >= RATE_MIN && r <= RATE_MAX;
 const sectorsFor = len => Math.ceil((len + USR_DATA) / USR_SEC);   // sectors an entry of this length takes
 const NSLOTS = 16, NAME_MAX = 11, PACKET = 256, MIN_LEN = 64, HEADER_LEN = 36;
 const SILENCE = 0.003, PEAK = 0.95, FADE = 64;        // kawa_samples.py prepare()
-const CMD = { INFO: 1, BEGIN: 2, WRITE: 3, END: 4, ERASE: 5, LIST: 6 };
-const CMD_NAME = ["", "INFO", "BEGIN", "WRITE", "END", "ERASE", "LIST"];
+const CMD = { INFO: 1, BEGIN: 2, WRITE: 3, END: 4, ERASE: 5, LIST: 6, SONG_LIST: 7, SONG_READ: 8, SONG_BEGIN: 9, SONG_WRITE: 10, SONG_END: 11, SMP_READ: 12 };
+const CMD_NAME = ["", "INFO", "BEGIN", "WRITE", "END", "ERASE", "LIST", "SONG_LIST", "SONG_READ", "SONG_BEGIN", "SONG_WRITE", "SONG_END", "SMP_READ"];
 const RC = { 0: "ok", 1: "bad arguments", 2: "busy: stop KAWA first", 3: "flash error", 4: "CRC mismatch",
              5: "out of order / no session", 6: "no room" };
 // milliseconds: the Python tool's seconds x 1000 (ask(): INFO and LIST 2 s, BEGIN and END 3 s, WRITE 1.5 s,
@@ -170,7 +170,7 @@ function unpack7(b) {
 }
 function frame(cmd, payload) {
     const c = typeof cmd === "string" ? CMD[cmd] : cmd;
-    if (!(c >= 1 && c <= 6)) throw new KawaError("badargs", { why: "unknown command " + cmd });
+    if (!(c >= 1 && c <= 12)) throw new KawaError("badargs", { why: "unknown command " + cmd });
     const p = pack7(payload || []);
     const f = new Uint8Array(6 + p.length);
     f[0] = 0xF0; f[1] = 0x7D; f[2] = 0x4B; f[3] = 0x57; f[4] = c;
@@ -565,6 +565,7 @@ function parseInfo(b) {   // rc, "KAWA", version (4), entries, capacity (3 B LE)
         sectors: b.length >= 14 ? b[13] : 0,
         free: b.length >= 15 ? b[14] : 0,
         proto: b.length >= 16 ? b[15] : 1,
+        ext: b.length >= 17 ? b[16] : 0,                  // step 36/37: bit 0 the song commands, bit 1 SMP_READ
     };
 }
 function parseList(b) {   // rc, first, count, then per entry: used, rate (2 B), len (3 B), name (12 B), sectors, first sector
@@ -674,6 +675,201 @@ class Fm1 {
     async close() { await this.link.close(); }
 }
 
+
+// ------------------------------------------------------------------ backups: songs and samples (step 36 and 37) ---
+
+const SONG_MAGIC = 0x4157414B, SONG_SLOT = 0x9000, SONG_NSLOT = 4, SONG_MIN = 64;   // "KAWA"; a project slot; AUTO, 1, 2, 3
+const SONG_FORMATS = [4, 5, 6, 7, 8, 9, 10, 11, 12];
+const BAK_MAGIC = [0x4B, 0x57, 0x42, 0x4B];           // "KWBK": the .kawabackup: version, count, then per entry kind (1 song, 2 sample), slot, size, bytes; a CRC-32 at the end
+const SLOT_LABELS = ["AUTO", "1", "2", "3"];
+/* a song file: the slot as it lies in the flash, the song's CRC-32 at its end. -> {format, name, length}, or an Error */
+function songOk(d) {
+    if (!d || d.length < SONG_MIN || d.length > SONG_SLOT) throw new Error("That is not the size of a song.");
+    const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
+    if (dv.getUint32(0, true) !== SONG_MAGIC || !SONG_FORMATS.includes(dv.getUint32(4, true)))
+        throw new Error("That is not a KAWA song (or one of a newer format than this page knows).");
+    if (crc32(d.subarray(0, d.length - 4)) !== dv.getUint32(d.length - 4, true))
+        throw new Error("The song's checksum is wrong: the file is damaged or cut.");
+    return { format: dv.getUint32(4, true), name: nameText(d.subarray(8, 24)), length: d.length };
+}
+/* a sample file: the entry as it lies in the flash: its 36-byte header, then the sound from byte 256 */
+function sampleOk(d) {
+    if (!d || d.length < USR_DATA + MIN_LEN) throw new Error("That is not the size of a sample.");
+    const dv = new DataView(d.buffer, d.byteOffset, d.byteLength), len = dv.getUint32(4, true), rate = dv.getUint32(8, true);
+    if (dv.getUint32(0, true) !== MAGIC || len < MIN_LEN || d.length !== USR_DATA + len || !validRate(rate)) throw new Error("That is not a KAWA sample file.");
+    if (crc32(d.subarray(USR_DATA)) !== dv.getUint32(24, true)) throw new Error("The sample's checksum is wrong: the file is damaged or cut.");
+    return { name: nameText(d.subarray(12, 24)), rate, length: len, mode: (dv.getUint32(32, true) >>> 8) & 3 };
+}
+/* entries: [{kind: 1 song | 2 sample, slot, data}] -> the bytes of a .kawabackup */
+function bundle(entries) {
+    const n = entries.reduce((s, e) => s + 8 + e.data.length, 0), out = new Uint8Array(12 + n + 4), dv = new DataView(out.buffer);
+    out.set(BAK_MAGIC, 0);
+    dv.setUint32(4, 1, true); dv.setUint32(8, entries.length, true);
+    let p = 12;
+    for (const e of entries) {
+        out[p] = e.kind; out[p + 1] = e.slot; dv.setUint32(p + 4, e.data.length, true);
+        out.set(e.data, p + 8);
+        p += 8 + e.data.length;
+    }
+    dv.setUint32(p, crc32(out.subarray(0, p)), true);
+    return out;
+}
+function unbundle(u8) {
+    if (!u8 || u8.length < 16 || BAK_MAGIC.some((b, i) => u8[i] !== b)) throw new Error("That is not a KAWA backup file.");
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    if (crc32(u8.subarray(0, u8.length - 4)) !== dv.getUint32(u8.length - 4, true)) throw new Error("The backup's checksum is wrong: the file is damaged or cut.");
+    if (dv.getUint32(4, true) !== 1) throw new Error("That backup is of another version.");
+    const n = dv.getUint32(8, true), out = [];
+    let p = 12;
+    for (let i = 0; i < n; i++) {
+        if (p + 8 > u8.length - 4) throw new Error("The backup is cut.");
+        const kind = u8[p], slot = u8[p + 1], len = dv.getUint32(p + 4, true);
+        if ((kind !== 1 && kind !== 2) || p + 8 + len > u8.length - 4) throw new Error("The backup is cut.");
+        const data = u8.slice(p + 8, p + 8 + len);
+        out.push({ kind, slot, data, info: kind === 1 ? songOk(data) : sampleOk(data) });
+        p += 8 + len;
+    }
+    return out;
+}
+/* what a file the person chose is: .kawabackup (many), .kawasong (one song), .kawasample (one sample) */
+function readBackupFile(name, u8) {
+    if (/\.kawabackup$/i.test(name)) return unbundle(u8);
+    if (/\.kawasong$/i.test(name)) return [{ kind: 1, slot: -1, data: u8, info: songOk(u8) }];
+    if (/\.kawasample$/i.test(name)) return [{ kind: 2, slot: -1, data: u8, info: sampleOk(u8) }];
+    throw new Error("Choose a .kawabackup, .kawasong or .kawasample file.");
+}
+
+Object.defineProperties(Fm1.prototype, {
+    canSongs: { get() { return (this.info.ext & 1) !== 0; } },
+    canReadSamples: { get() { return (this.info.ext & 2) !== 0; } },
+});
+Object.assign(Fm1.prototype, {
+    songList() {
+        return this._exclusive(async () => {
+            const b = rcCheck(await this.link.ask(CMD.SONG_LIST, [], DELAY.list), "SONG_LIST"), out = [];
+            for (let k = 0; k < Math.min(b[1], SONG_NSLOT); k++) {
+                const q = b.subarray(5 + 20 * k, 25 + 20 * k);
+                out.push({ slot: k, format: q[0], name: q[0] ? nameText(q.subarray(1, 17)) : "", length: q[17] | q[18] << 8 | q[19] << 16 });
+            }
+            return out;
+        });
+    },
+    /* len bytes from `at` of a song slot (cmd SONG_READ) or of a sample entry (SMP_READ), 80 at a time */
+    async _readBytes(cmd, slot, at, len, onProgress, signal) {
+        const out = new Uint8Array(len);
+        for (let off = 0; off < len; off += 80) {
+            const n = Math.min(80, len - off), p = at + off;
+            const args = Uint8Array.of(slot, p & 255, (p >> 8) & 255, (p >> 16) & 255, n);
+            const match = b => b.length >= 5 && b[1] === slot && b[2] === args[1] && b[3] === args[2] && b[4] === args[3];
+            const b = rcCheck(await this.link.ask(cmd, args, DELAY.list, match, signal), CMD_NAME[cmd]);
+            if (b.length !== 5 + n) throw new KawaError("badreply", { step: CMD_NAME[cmd] });
+            out.set(b.subarray(5), off);
+            if (onProgress) onProgress(off + n, len);
+        }
+        return out;
+    },
+    /* a song, whole and checked (read again up to three times: an autosave may run in the middle of it) */
+    readSong(slot, length, onProgress, signal) {
+        return this._exclusive(async () => {
+            let last = null;
+            for (let t = 0; t < 3; t++) {
+                const d = await this._readBytes(CMD.SONG_READ, slot, 0, length, onProgress, signal);
+                try { songOk(d); return d; } catch (e) { last = e; }
+            }
+            throw last;
+        });
+    },
+    /* a sample as a file: header, the gap the flash holds as FF, the sound */
+    readSample(slot, length, onProgress, signal) {
+        return this._exclusive(async () => {
+            const h = await this._readBytes(CMD.SMP_READ, slot, 0, HEADER_LEN, null, signal);
+            const s = await this._readBytes(CMD.SMP_READ, slot, USR_DATA, length, onProgress, signal);
+            const d = new Uint8Array(USR_DATA + length).fill(0xFF);
+            d.set(h, 0);
+            d.set(s, USR_DATA);
+            sampleOk(d);
+            return d;
+        });
+    },
+    /* a song file into slot 1..3: SONG_BEGIN (the slot is erased), SONG_WRITE x n, SONG_END (the CRC is checked: a bad one leaves the slot empty) */
+    writeSong(slot, d, onProgress, signal) {
+        return this._exclusive(async () => {
+            songOk(d);
+            if (!(slot >= 1 && slot < SONG_NSLOT)) throw new Error("A song goes to slot 1, 2 or 3.");
+            const link = this.link, len = d.length;
+            rcCheck(await link.ask(CMD.SONG_BEGIN, Uint8Array.of(slot, len & 255, (len >> 8) & 255, (len >> 16) & 255), DELAY.begin, b => b.length >= 2 && b[1] === slot, signal), "SONG_BEGIN");
+            for (let off = 0; off < len; off += 128) {
+                const chunk = d.subarray(off, Math.min(len, off + 128)), args = new Uint8Array(4 + chunk.length);
+                args[0] = slot; args[1] = off & 255; args[2] = (off >> 8) & 255; args[3] = (off >> 16) & 255;
+                args.set(chunk, 4);
+                const match = b => b.length >= 5 && b[1] === slot && b[2] === args[1] && b[3] === args[2] && b[4] === args[3];
+                rcCheck(await link.ask(CMD.SONG_WRITE, args, DELAY.write, match, signal), "SONG_WRITE");
+                if (onProgress) onProgress(off + chunk.length, len);
+            }
+            rcCheck(await link.ask(CMD.SONG_END, [slot], DELAY.end, b => b.length >= 2 && b[1] === slot, signal), "SONG_END");
+            return { slot, bytes: len };
+        });
+    },
+    /* a sample file into MY slot (0-based): the same BEGIN, WRITE, END as a new sound, with the header's rate, name and mode kept */
+    writeSample(slot, d, onProgress, signal) {
+        const info = sampleOk(d);
+        return this.send(slot, d.subarray(USR_DATA), info.rate, info.name, { mode: info.mode, signal, onProgress });
+    },
+});
+
+/* everything on the FM-1 as entries [{kind, slot, data, info}] for bundle(). hooks: step(text), progress(sent, total), signal.
+ * Skips what cannot be read whole and says so in `skipped`. The autosave (slot 0) is included. */
+async function backupAll(fm1, hooks) {
+    const h = hooks || {}, entries = [], skipped = [];
+    if (!fm1.canSongs) throw new Error("This FM-1's KAWA is older than step 36: it cannot back up songs. Update it first.");
+    for (const s of await fm1.songList()) {
+        if (!s.format) continue;
+        if (h.step) h.step("Reading song " + SLOT_LABELS[s.slot] + (s.name ? " (" + s.name + ")" : ""));
+        try {
+            const data = await fm1.readSong(s.slot, s.length, h.progress, h.signal);
+            entries.push({ kind: 1, slot: s.slot, data, info: songOk(data) });
+        } catch (e) { if (e instanceof KawaError) throw e; skipped.push("song " + SLOT_LABELS[s.slot] + ": " + e.message); }
+    }
+    if (fm1.canReadSamples) {
+        for (const s of await fm1.list()) {
+            if (!s.used) continue;
+            if (h.step) h.step("Reading " + slotName(s.slot) + " (" + s.name + ")");
+            try {
+                const data = await fm1.readSample(s.slot, s.len, h.progress, h.signal);
+                entries.push({ kind: 2, slot: s.slot, data, info: sampleOk(data) });
+            } catch (e) { if (e instanceof KawaError) throw e; skipped.push(slotName(s.slot) + ": " + e.message); }
+        }
+    } else skipped.push("the samples: this KAWA is older than step 37");
+    return { entries, skipped };
+}
+/* put entries back: the samples first (the long ones first: each needs its sectors together), then the songs (slots 1 to 3).
+ * opts.clear: empty the MY slots that are used and not in the entries. Entries from single files carry slot -1: opts.slots maps them. */
+async function restoreAll(fm1, entries, opts, hooks) {
+    const o = opts || {}, h = hooks || {}, done = [];
+    const samples = entries.filter(e => e.kind === 2 && e.slot >= 0).sort((a, b) => b.data.length - a.data.length);
+    const songs = entries.filter(e => e.kind === 1 && e.slot >= 1 && e.slot < SONG_NSLOT);
+    if (o.clear) {
+        const keep = new Set(samples.map(e => e.slot));
+        for (const s of await fm1.list()) {
+            if (s.used && !keep.has(s.slot)) {
+                if (h.step) h.step("Emptying " + slotName(s.slot));
+                await fm1.erase(s.slot);
+            }
+        }
+    }
+    for (const e of samples) {
+        if (h.step) h.step("Sending " + slotName(e.slot) + " (" + e.info.name + ")");
+        await fm1.writeSample(e.slot, e.data, h.progress, h.signal);
+        done.push(e);
+    }
+    for (const e of songs) {
+        if (h.step) h.step("Sending song " + e.slot + " (" + e.info.name + ")");
+        await fm1.writeSong(e.slot, e.data, h.progress, h.signal);
+        done.push(e);
+    }
+    return done;
+}
+
 async function connect(opts) {
     const o = opts || {};
     const nav = o.nav !== undefined ? o.nav : (typeof navigator !== "undefined" ? navigator : null);
@@ -735,5 +931,6 @@ return {
     pack7, unpack7, frame, parseReply, crc32, headerName, header, uploadFrames, validateUpload,
     mulawByte, mulawToFloat, fromChannels, readWav, decodeWithBrowser, prepare, assertSendable, cleanName, nameFromFile,
     Link, Fm1, findPorts, parseInfo, parseList, connect, sendAll,
+    songOk, sampleOk, bundle, unbundle, readBackupFile, backupAll, restoreAll, SLOT_LABELS, SONG_NSLOT,
 };
 });

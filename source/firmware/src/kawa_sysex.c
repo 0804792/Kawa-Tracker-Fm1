@@ -29,8 +29,11 @@
  *   9 SONG_BEGIN slot len(3 B LE)    -> rc, slot         (slots 1 to 3, stopped only: the slot is erased; the first 8 bytes wait in RAM)
  *  10 SONG_WRITE slot off(3 B LE) data -> rc, slot, off(3 B)  (in order, no gap, data <= 128 B)
  *  11 SONG_END slot                  -> rc, slot        (the first 8 bytes go in last, then the song's CRC is checked: a bad one is erased)
+ * The samples, read back (step 37, for backups: a sample entry is its 36-byte header, then from USR_DATA its sound):
+ *  12 SMP_READ entry off(3 B LE) n   -> rc, entry, off(3 B), n <= 80 bytes of the entry as they lie in the flash: the header at 0,
+ *                                       the sound (len bytes) from 256. An empty entry answers code 5. Read only, playing or not.
  * Codes: 0 ok, 1 bad arguments, 2 busy (playing), 3 flash, 4 CRC, 5 no session / out of order, 6 no room. */
-enum { KW_INFO = 1, KW_BEGIN, KW_WRITE, KW_END, KW_ERASE, KW_LIST, KW_SONG_LIST, KW_SONG_READ, KW_SONG_BEGIN, KW_SONG_WRITE, KW_SONG_END };
+enum { KW_INFO = 1, KW_BEGIN, KW_WRITE, KW_END, KW_ERASE, KW_LIST, KW_SONG_LIST, KW_SONG_READ, KW_SONG_BEGIN, KW_SONG_WRITE, KW_SONG_END, KW_SMP_READ };
 enum { KW_OK, KW_EARGS, KW_EBUSY, KW_EFLASH, KW_ECRC, KW_ESTATE, KW_EFULL };
 #define USR_SEC 0x1000u                         /* the flash's erase unit */
 #define USR_NS ((STORE_HI - USR_AT) / USR_SEC)  /* sectors in the sample area (37) */
@@ -270,7 +273,7 @@ static void kw_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
         r[14] = (uint8_t)USR_NS;
         for (i = 0; i < NUSR; i++) r[14] = (uint8_t)(r[14] - usr_ns[i]);
         r[15] = 3;                              /* the protocol: 3 (entries of any size; the mode a sound was sent for) */
-        r[16] = 1;                              /* (step 36: the song commands are there) */
+        r[16] = 3;                              /* (what is there beyond protocol 3: bit 0 the song commands (step 36), bit 1 SMP_READ (step 37)) */
         kw_reply(cmd, r, 17);
         return;
     }
@@ -394,6 +397,15 @@ static void kw_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
         if (n != 5u || k >= NSLOT || len < 1u || len > 80u || off + len > SLOT_SIZE) { r[0] = KW_EARGS; r[2] = r[3] = r[4] = 0; kw_reply(cmd, r, 5); return; }
         r[2] = a[1]; r[3] = a[2]; r[4] = a[3];
         if (store_read(k, off, r + 5, len)) { r[0] = KW_EFLASH; kw_reply(cmd, r, 5); return; }
+        kw_reply(cmd, r, 5 + len);
+        return;
+    }
+    case KW_SMP_READ: {
+        uint32_t off = n >= 4u ? (uint32_t)a[1] | (uint32_t)a[2] << 8 | (uint32_t)a[3] << 16 : 0u, len = n >= 5u ? a[4] : 0u;
+        r[2] = n >= 4u ? a[1] : 0; r[3] = n >= 4u ? a[2] : 0; r[4] = n >= 4u ? a[3] : 0;
+        if (n != 5u || k >= NUSR || len < 1u || len > 80u) { r[0] = KW_EARGS; kw_reply(cmd, r, 5); return; }
+        if (!usr_ns[k] || off + len > (uint32_t)usr_ns[k] * USR_SEC) { r[0] = KW_ESTATE; kw_reply(cmd, r, 5); return; }
+        if (kw_read(usr_addr(k) + off, r + 5, len)) { r[0] = KW_EFLASH; kw_reply(cmd, r, 5); return; }
         kw_reply(cmd, r, 5 + len);
         return;
     }
