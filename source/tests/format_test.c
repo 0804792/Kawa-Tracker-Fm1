@@ -128,6 +128,8 @@ int main(void)
         uint32_t body = prj_body(5u), off, c = 0xFFFFFFFFu, h6 = 5u;
         prj_new();
         prj.snd[5].engine = E_SAMPLE;  prj.snd[5].p[P_SRC] = 3; prj.snd[5].p[P_SMODE] = 0;   /* a break (ABYSSE), in slice mode */
+        prj.snd[5].p[P_LEN] = 11;  prj.snd[2].engine = E_SAMPLE; prj.snd[2].p[P_SMODE] = 0; prj.snd[2].p[P_LEN] = 5;   /* (0.10: LENGTH ALL played to the end of the sample) */
+        prj.snd[4].p[P_LEN] = 11;
         prj.snd[4].engine = E_SAMPLER_V6; prj.snd[4].p[P_SRC] = 6 + 2;       /* MY 3 */
         prj.snd[3].engine = E_SAMPLER_V6; prj.snd[3].p[P_SRC] = 6 + 16 + 1;  /* the preset after the first */
         prj.snd[0].engine = E_PULSE;   prj.snd[0].p[P_SRC] = 3;           /* (another engine's knob: left alone) */
@@ -149,6 +151,8 @@ int main(void)
         CHECK(prj.snd[0].p[P_SRC] == 3, "5: a pulse track's knob is left alone (%d)", prj.snd[0].p[P_SRC]);
         CHECK(prj.snd[4].engine == E_SAMPLE && prj.snd[4].p[P_SMODE] == 1, "5: the old SAMPLER is the SAMPLE engine in NOTES mode (%d,%d)", prj.snd[4].engine, prj.snd[4].p[P_SMODE]);
         CHECK(prj.snd[5].engine == E_SAMPLE && prj.snd[5].p[P_SMODE] == 0, "5: a SLICE track stays in CHOP mode (%d)", prj.snd[5].p[P_SMODE]);
+        CHECK(prj.snd[5].p[P_LEN] == 12, "5: a chop's LENGTH ALL of 0.10 is END now (%d)", prj.snd[5].p[P_LEN]);
+        CHECK(prj.snd[2].p[P_LEN] == 5 && prj.snd[4].p[P_LEN] == 11, "5: other LENGTHs are left alone (%d, %d)", prj.snd[2].p[P_LEN], prj.snd[4].p[P_LEN]);
         printf("5. a format-5 project: breaks and entries renumbered: %s\n", fails ? "NO" : "ok");
     }
     /* 6. a project of format 7: FIT was a switch only the breaks used; it starts at OFF, PLAY at SMOOTH */

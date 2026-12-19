@@ -1301,6 +1301,12 @@ static int prj_load(uint32_t k)
             pdx_defaults(t);
         prj.version = PRJ_VERSION;
     }
+    if (ver <= 5) {                             /* (KAWA 0.10: a chop's LENGTH "ALL" played on to the end of the sample edit; ALL is the slice itself now and that is END) */
+        uint32_t t;
+        for (t = 0; t < NTRK; t++)
+            if (prj.snd[t].engine == E_SAMPLE && prj.snd[t].p[P_SMODE] == 0 && prj.snd[t].p[P_LEN] == 11)
+                prj.snd[t].p[P_LEN] = 12;
+    }
     if (ver <= 5)
         prj_srcs_from_v5();                     /* the six breaks are gone: the entries start at source 0 */
     prj_sanitize();
